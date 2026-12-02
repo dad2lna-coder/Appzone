@@ -114,6 +114,15 @@ def _migrate_mailbox(conn: Any, role: str, display_name: str) -> int:
 
 
 def _migrate_candidates(conn: Any) -> list[Any]:
+    cls_cols = {row["name"] for row in conn.execute("PRAGMA table_info(classifications)").fetchall()}
+    if "suggested_folder_id" in cls_cols and "proposed_folder_id" in cls_cols:
+        class_folder = "COALESCE(c.suggested_folder_id, c.proposed_folder_id)"
+    elif "suggested_folder_id" in cls_cols:
+        class_folder = "c.suggested_folder_id"
+    elif "proposed_folder_id" in cls_cols:
+        class_folder = "c.proposed_folder_id"
+    else:
+        class_folder = "NULL"
     if _migrate_table(conn, "outlook_item_map"):
         entry = """
             COALESCE(
@@ -122,7 +131,13 @@ def _migrate_candidates(conn: Any) -> list[Any]:
                     SELECT om.outlook_entry_id FROM outlook_item_map om
                     WHERE om.message_id = m.id
                       AND om.internet_message_id != ''
-                      AND om.internet_message_id = m.internet_message_id
+                      AND om.internet_message_id = IFNULL(m.internet_message_id, '')
+                    LIMIT 1
+                ),
+                (
+                    SELECT om.outlook_entry_id FROM outlook_item_map om
+                    WHERE om.message_id = m.id
+                      AND (SELECT COUNT(*) FROM outlook_item_map om2 WHERE om2.message_id = m.id) = 1
                     LIMIT 1
                 )
             )
@@ -137,13 +152,17 @@ def _migrate_candidates(conn: Any) -> list[Any]:
                     (SELECT full_path FROM folders WHERE id = m.proposed_folder_id),
                     (
                         SELECT f.full_path FROM classifications c
-                        JOIN folders f ON f.id = c.proposed_folder_id
+                        JOIN folders f ON f.id = {class_folder}
                         WHERE c.message_id = m.id
                         ORDER BY c.id DESC LIMIT 1
                     )
                ) AS folder_path
         FROM messages m
-        WHERE m.migration_status IN ('classified', 'approved', 'queued', 'failed')
+        WHERE m.migration_status NOT IN ('migrated', 'skipped')
+          AND (
+                m.migration_status IN ('classified', 'approved', 'queued', 'failed')
+                OR EXISTS (SELECT 1 FROM classifications c WHERE c.message_id = m.id)
+          )
         """
     ).fetchall()
 
@@ -203,7 +222,11 @@ def build_batch(db: Database, source_store: str, dest_store: str) -> dict[str, A
         if not ready:
             return {
                 "ok": False,
-                "error": "Nothing is ready to file. Classify mail into a folder and scan Outlook so each message has an EntryID.",
+                "error": (
+                    "No classified message can be filed yet. "
+                    f"Missing a folder: {skipped['missing_folder']}. "
+                    f"Missing an Outlook EntryID: {skipped['missing_entry_id']}."
+                ),
                 "skipped": skipped,
             }
         source_id = _migrate_mailbox(conn, "source", source_store)

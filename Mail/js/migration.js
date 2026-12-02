@@ -66,7 +66,7 @@ export async function renderMigration(container) {
         <button id="mig-create" class="btn btn--primary" type="button">Create folder</button>
         <button id="mig-move" class="btn btn--primary" type="button">Move 25 from source Inbox</button>
       </div>
-      <p class="kpi-meta" style="margin-top:12px;">Classified batch: ready ${status.ready}. That count stays at 0 until a scan stores an EntryID. The buttons above do not need it.</p>
+      <p class="kpi-meta" style="margin-top:12px;">Classified mail is included even if it was never marked approved. Ready ${status.ready}. Missing an EntryID ${status.missing_entry_id}. Missing a folder ${status.missing_folder}.</p>
       <div class="toolbar-actions" style="display:flex;flex-wrap:wrap;gap:8px;">
         <button id="mig-build" class="btn btn--primary" type="button">Build batch</button>
         <button id="mig-dry" class="btn" type="button" ${latest ? "" : "disabled"}>Dry run</button>

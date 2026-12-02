@@ -688,41 +688,19 @@ def file_messages(
         return {"ok": False, "error": "No Outlook EntryIDs to file."}
     if len(ids) > 25:
         return {"ok": False, "error": "File up to 25 messages per run."}
-    ps = r"""
-    function Find-Store($name) {
-        foreach ($st in $ns.Stores) {
-            if ([string]$st.DisplayName -eq $name) { return $st }
-        }
-        return $null
-    }
-    $sourceName = [string]$Params.source_store
-    $destName = [string]$Params.dest_store
-    if (-not $destName) { $destName = $sourceName }
-    $sourceStore = Find-Store $sourceName
-    $destStore = Find-Store $destName
-    if ($null -eq $sourceStore) { throw "Source store not found: $sourceName" }
-    if ($null -eq $destStore) { throw "Destination store not found: $destName" }
-    $sourceStoreId = [string]$sourceStore.StoreID
-    try { $parent = $destStore.GetDefaultFolder(6) } catch { $parent = $destStore.GetRootFolder() }
-    foreach ($part in @($Params.parts)) {
-        $name = [string]$part
-        if (-not $name) { continue }
-        $found = $null
-        foreach ($child in $parent.Folders) {
-            if ([string]$child.Name -eq $name) { $found = $child; break }
-        }
-        if ($null -eq $found) {
-            $found = $parent.Folders.Add($name)
-            try { $found.PropertyAccessor.SetProperty("http://schemas.microsoft.com/mapi/proptag/0x3613001E", "IPF.Note") } catch {}
-        }
-        $parent = $found
-    }
+    ps = _MAILBOX_PS + r"""
+    $source = Open-MailboxInbox ([string]$Params.source_store)
+    $destInbox = Open-MailboxInbox ([string]$Params.dest_store)
+    $parent = New-MailFolderUnder $destInbox $Params.parts
+    $sourceStoreId = ""
+    try { $sourceStoreId = [string]$source.Store.StoreID } catch {}
     $results = New-Object System.Collections.ArrayList
     foreach ($eid in @($Params.entry_ids)) {
         $id = [string]$eid
         if (-not $id) { continue }
         try {
-            $item = $ns.GetItemFromID($id, $sourceStoreId)
+            if ($sourceStoreId) { $item = $ns.GetItemFromID($id, $sourceStoreId) }
+            else { $item = $ns.GetItemFromID($id) }
             $cls = ""
             try { $cls = [string]$item.MessageClass } catch {}
             if ($cls -and -not $cls.StartsWith("IPM.Note")) {
@@ -745,8 +723,8 @@ def file_messages(
     Emit-MailOpsJson @{
         ok = $true
         action = "file_messages"
-        source_store = $sourceName
-        dest_store = $destName
+        source_store = [string]$Params.source_store
+        dest_store = [string]$Params.dest_store
         folder_path = $livePath
         results = @($results)
     }
