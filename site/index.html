@@ -13,10 +13,13 @@
         <span class="orb" aria-hidden="true"></span>
         <span class="wordmark">CHAOS</span>
       </div>
-      <label class="search">
-        <span class="sr-only">Search apps</span>
-        <input id="search" type="search" placeholder="Search apps" autocomplete="off" enterkeyhint="search">
-      </label>
+      <div class="top-actions">
+        <label class="search">
+          <span class="sr-only">Search apps</span>
+          <input id="search" type="search" placeholder="Search apps" autocomplete="off" enterkeyhint="search">
+        </label>
+        <button type="button" class="idea-open" id="idea-open">Submit an idea</button>
+      </div>
     </header>
 
     <section class="hero" aria-labelledby="hub-title">
@@ -53,6 +56,8 @@
       <a href="https://github.com/dad2lna-coder/Appzone">dad2lna-coder/Appzone</a>
     </footer>
   </div>
+  <dialog id="idea-dialog" aria-labelledby="idea-title"></dialog>
   <script src="js/hub.js"></script>
+  <script src="js/idea-form.js"></script>
 </body>
 </html>
