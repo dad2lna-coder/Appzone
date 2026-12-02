@@ -21,6 +21,8 @@ Uses only Python's standard library so portable Python runs with zero external i
 """
 
 
+import csv
+import io
 import json
 import mimetypes
 import sys
@@ -491,6 +493,111 @@ def export_manifest(db: Database, batch_id: int) -> dict[str, Any]:
     return {"ok": True, "filename": path.name, "payload": payload}
 
 
+
+def _snippet(value: Any, limit: int = 400) -> str:
+    text = " ".join(str(value or "").replace("\r", " ").replace("\n", " ").split())
+    return text[:limit]
+
+
+def _work_ai_query(conn: Any) -> list[Any]:
+    tables = {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    folder_sql = "COALESCE(sf.full_path, '')"
+    if "outlook_item_map" in tables:
+        folder_sql = """
+            COALESCE(
+                NULLIF(sf.full_path, ''),
+                (SELECT om.folder_path FROM outlook_item_map om
+                 WHERE om.message_id = m.id AND IFNULL(om.folder_path, '') != ''
+                 LIMIT 1),
+                ''
+            )
+        """
+    return conn.execute(
+        f"""
+        SELECT
+            COALESCE(m.sender_name, '') AS sender,
+            COALESCE(m.sender_address, '') AS sender_address,
+            COALESCE(m.subject, '') AS subject,
+            COALESCE(m.received_datetime, '') AS received,
+            COALESCE(m.body_preview, '') AS body_preview,
+            CASE WHEN COALESCE(m.has_attachments, 0) = 1 THEN 'yes' ELSE 'no' END AS has_attachment,
+            COALESCE(m.attachment_count, 0) AS attachment_count,
+            {folder_sql} AS folder_path
+        FROM messages m
+        LEFT JOIN folders sf ON sf.id = m.source_folder_id
+        ORDER BY m.received_datetime DESC
+        """
+    ).fetchall()
+
+
+def _work_ai_summary(rows: list[Any]) -> dict[str, Any]:
+    folders: dict[str, int] = {}
+    domains: dict[str, int] = {}
+    months: dict[str, int] = {}
+    attachments = 0
+    earliest = ""
+    latest = ""
+    for row in rows:
+        folder = row["folder_path"] or "(no folder)"
+        folders[folder] = folders.get(folder, 0) + 1
+        address = str(row["sender_address"] or "").lower()
+        domain = address.split("@", 1)[1] if "@" in address else (address or "(none)")
+        domains[domain] = domains.get(domain, 0) + 1
+        received = str(row["received"] or "")
+        if len(received) >= 7:
+            month = received[:7]
+            months[month] = months.get(month, 0) + 1
+        if received and (not earliest or received < earliest):
+            earliest = received
+        if received and received > latest:
+            latest = received
+        if row["has_attachment"] == "yes":
+            attachments += 1
+
+    def top(counts: dict[str, int], key: str) -> list[dict[str, Any]]:
+        ranked = sorted(counts.items(), key=lambda item: (-item[1], item[0]))[:40]
+        return [{key: name, "count": count} for name, count in ranked]
+
+    return {
+        "message_count": len(rows),
+        "with_attachment": attachments,
+        "without_attachment": len(rows) - attachments,
+        "earliest": earliest,
+        "latest": latest,
+        "by_folder": top(folders, "folder"),
+        "by_sender_domain": top(domains, "domain"),
+        "by_month": [{"month": name, "count": count} for name, count in sorted(months.items())],
+    }
+
+
+def build_work_ai_export(db: Database) -> tuple[str, dict[str, Any]]:
+    with db.connect() as conn:
+        rows = _work_ai_query(conn)
+    summary = _work_ai_summary(rows)
+    buffer = io.StringIO()
+    writer = csv.writer(buffer)
+    writer.writerow([
+        "sender", "sender_address", "subject", "received", "body_preview",
+        "has_attachment", "attachment_count", "folder_path",
+    ])
+    for row in rows:
+        writer.writerow([
+            row["sender"],
+            row["sender_address"],
+            row["subject"],
+            row["received"],
+            _snippet(row["body_preview"]),
+            row["has_attachment"],
+            row["attachment_count"],
+            row["folder_path"],
+        ])
+    export_dir = PROJECT_ROOT / "data" / "exports"
+    export_dir.mkdir(parents=True, exist_ok=True)
+    (export_dir / "work-ai.csv").write_text(buffer.getvalue(), encoding="utf-8-sig")
+    (export_dir / "work-ai-summary.json").write_text(json.dumps(summary, indent=2), encoding="utf-8")
+    return buffer.getvalue(), summary
+
+
 class MailOpsHTTPServer(ThreadingHTTPServer):
     allow_reuse_address = True
 
@@ -638,6 +745,24 @@ class MailOpsRequestHandler(BaseHTTPRequestHandler):
 
     def _handle_api_get(self, path: str, query_params: dict[str, str]) -> None:
         try:
+            if path in ("/api/v1/export/work-ai.csv", "/api/v1/export/work-ai-summary.json"):
+                csv_text, summary = build_work_ai_export(self.server.db)
+                if path.endswith(".json"):
+                    body = json.dumps(summary, indent=2).encode("utf-8")
+                    filename = "work-ai-summary.json"
+                    content_type = "application/json; charset=utf-8"
+                else:
+                    body = csv_text.encode("utf-8-sig")
+                    filename = "work-ai.csv"
+                    content_type = "text/csv; charset=utf-8"
+                self.send_response(HTTPStatus.OK)
+                self.send_header("Content-Type", content_type)
+                self.send_header("Content-Length", str(len(body)))
+                self.send_header("Content-Disposition", f'attachment; filename="{filename}"')
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+                self.wfile.write(body)
+                return
             if path == "/api/v1/health":
                 self._send_json(
                     HTTPStatus.OK,

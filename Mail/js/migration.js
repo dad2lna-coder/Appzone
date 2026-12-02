@@ -63,7 +63,11 @@ export async function renderMigration(container) {
         <h2 class="card-title">Migration Center</h2>
         <span class="badge ${status.live ? "badge--success" : "badge--warning"}">${status.live ? "Live" : "Demo"}</span>
       </div>
-      <p class="kpi-meta">Create the folder in the destination mailbox, then move mail out of the source Inbox. This does not use the classified-mail batch. Up to 25 messages move each time.</p>
+      <p class="kpi-meta">Export the scanned mail as a table for the work AI: sender, subject, date, a short body, attachment yes/no, and the current folder path. The summary is the counts by folder, sender domain, and month.</p>
+      <div class="toolbar-actions" style="display:flex;flex-wrap:wrap;gap:8px;margin-bottom:12px;">
+        <a class="btn btn--primary" href="/api/v1/export/work-ai.csv">Download table</a>
+        <a class="btn" href="/api/v1/export/work-ai-summary.json">Download counts</a>
+      </div>
       <p id="mig-notice" class="kpi-meta">${esc(boxError || (boxes.length ? "Choose the shared mailbox from the Outlook folder list." : "Outlook returned no mailboxes. Open Classic Outlook, then refresh."))}</p>
       <div class="field" style="margin-top:12px;">
         <label for="mig-source">Source mailbox</label>
