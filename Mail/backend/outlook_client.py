@@ -689,7 +689,7 @@ def file_messages(
     ps = _MAILBOX_PS + r"""
     $source = Open-MailboxInbox ([string]$Params.source_store)
     $destInbox = Open-MailboxInbox ([string]$Params.dest_store)
-    $parent = New-MailFolderUnder $destInbox $Params.parts
+    $parent = New-MailFolderUnder $destInbox $Params.parts ([string]$Params.dest_store)
     $sourceStoreId = ""
     try { $sourceStoreId = [string]$source.Store.StoreID } catch {}
     $results = New-Object System.Collections.ArrayList
@@ -793,53 +793,97 @@ def verify_saved_items(store_name: str, checks: list[dict[str, Any]]) -> dict[st
 
 
 _MAILBOX_PS = r"""
+function Norm([string]$value) { return ($value.ToLower() -replace '[^a-z0-9]', '') }
+
+function Bind-Folder($folder) {
+    if ($null -eq $folder) { return $null }
+    $eid = ""
+    $storeId = ""
+    try { $eid = [string]$folder.EntryID } catch {}
+    try { $storeId = [string]$folder.StoreID } catch {}
+    if (-not $storeId) { try { $storeId = [string]$folder.Store.StoreID } catch {} }
+    if ($eid -and $storeId) {
+        try { return $ns.GetFolderFromID($eid, $storeId) } catch { return $folder }
+    }
+    return $folder
+}
+
 function Open-MailboxInbox([string]$name) {
     $wanted = $name.Trim()
-    if (-not $wanted) { throw "Type the mailbox name or address." }
-
-    function Norm([string]$value) { return ($value.ToLower() -replace '[^a-z0-9]', '') }
-    function Use-RootInbox($root) {
-        foreach ($child in $root.Folders) {
-            if ([string]$child.Name -eq "Inbox") { return $child }
-            foreach ($grand in $child.Folders) {
-                if ([string]$grand.Name -eq "Inbox") { return $grand }
-            }
-        }
-        throw "Outlook has '$($root.Name)' open, but that mailbox has no Inbox MailOps can use."
-    }
-
+    if (-not $wanted) { throw "Choose a mailbox from the list." }
     $want = Norm $wanted
     $alias = $want
     if ($wanted -match "@") { $alias = Norm ($wanted.Split("@")[0]) }
     $exact = $null
     $loose = $null
     $seen = New-Object System.Collections.ArrayList
-    foreach ($root in $ns.Folders) {
+    $candidates = New-Object System.Collections.ArrayList
+    for ($i = 1; $i -le $ns.Stores.Count; $i++) {
+        $store = $ns.Stores.Item($i)
+        $label = [string]$store.DisplayName
+        $root = $null
+        try { $root = $store.GetRootFolder() } catch { $root = $null }
+        if ($label -and $root) { [void]$candidates.Add(@{ label = $label; root = $root }) }
+    }
+    for ($i = 1; $i -le $ns.Folders.Count; $i++) {
+        $root = $ns.Folders.Item($i)
         $label = [string]$root.Name
-        if ($label) { [void]$seen.Add($label) }
+        if ($label) { [void]$candidates.Add(@{ label = $label; root = $root }) }
+    }
+    foreach ($candidate in $candidates) {
+        $label = [string]$candidate.label
+        if (-not $seen.Contains($label)) { [void]$seen.Add($label) }
         $key = Norm $label
-        if ($key -eq $want -or ($alias -and $key -eq $alias)) { $exact = $root; break }
-        if ($alias.Length -ge 4 -and $key.Contains($alias) -and $null -eq $loose) { $loose = $root }
+        if ($key -eq $want -or ($alias -and $key -eq $alias)) { $exact = $candidate.root; break }
+        if ($alias.Length -ge 4 -and $key.Contains($alias) -and $null -eq $loose) { $loose = $candidate.root }
     }
     $chosen = $exact
     if ($null -eq $chosen) { $chosen = $loose }
     if ($null -eq $chosen) {
-        $open = ($seen -join " | ")
-        throw "That mailbox is not in Outlook's folder list. Open mailboxes: $open"
+        throw "That mailbox is not open in Outlook. Open mailboxes: $($seen -join ' | ')"
     }
-    return Use-RootInbox $chosen
+    $chosen = Bind-Folder $chosen
+    $inbox = $null
+    try { $inbox = $chosen.Folders.Item("Inbox") } catch { $inbox = $null }
+    if ($null -eq $inbox) {
+        for ($i = 1; $i -le $chosen.Folders.Count; $i++) {
+            $child = $chosen.Folders.Item($i)
+            if ([string]$child.Name -eq "Inbox") { $inbox = $child; break }
+            for ($j = 1; $j -le $child.Folders.Count; $j++) {
+                $grand = $child.Folders.Item($j)
+                if ([string]$grand.Name -eq "Inbox") { $inbox = $grand; break }
+            }
+            if ($inbox) { break }
+        }
+    }
+    if ($null -eq $inbox) { throw "Outlook opened '$wanted' but did not expose an Inbox." }
+    return Bind-Folder $inbox
 }
-function New-MailFolderUnder($parent, $parts) {
-    $folder = $parent
+
+function New-MailFolderUnder($parent, $parts, [string]$expectName) {
+    $folder = Bind-Folder $parent
     foreach ($part in @($parts)) {
         $partName = [string]$part
         if (-not $partName) { continue }
         $found = $null
-        foreach ($child in $folder.Folders) {
-            if ([string]$child.Name -eq $partName) { $found = $child; break }
+        try { $found = $folder.Folders.Item($partName) } catch { $found = $null }
+        if ($null -eq $found) {
+            for ($i = 1; $i -le $folder.Folders.Count; $i++) {
+                $child = $folder.Folders.Item($i)
+                if ([string]$child.Name -eq $partName) { $found = $child; break }
+            }
         }
         if ($null -eq $found) { $found = $folder.Folders.Add($partName) }
-        $folder = $found
+        $folder = Bind-Folder $found
+    }
+    $path = ""
+    $storeName = ""
+    try { $path = [string]$folder.FolderPath } catch {}
+    try { $storeName = [string]$folder.Store.DisplayName } catch {}
+    $expect = Norm $expectName
+    $got = Norm ($storeName + $path)
+    if ($expect -and $got -and -not $got.Contains($expect)) {
+        throw "Outlook put the folder in '$storeName' ($path) instead of '$expectName'."
     }
     return $folder
 }
@@ -856,7 +900,7 @@ def create_in_mailbox(mailbox: str, folder_name: str = "", folder_path: str = ""
         return {"ok": False, "error": str(exc)}
     ps = _MAILBOX_PS + r"""
     $inbox = Open-MailboxInbox ([string]$Params.mailbox)
-    $created = New-MailFolderUnder $inbox $Params.parts
+    $created = New-MailFolderUnder $inbox $Params.parts ([string]$Params.mailbox)
     $livePath = ""
     $storeName = ""
     try { $livePath = [string]$created.FolderPath } catch {}
@@ -894,19 +938,23 @@ def move_inbox_messages(source_mailbox: str, dest_mailbox: str, folder_name: str
     ps = _MAILBOX_PS + r"""
     $source = Open-MailboxInbox ([string]$Params.source_mailbox)
     $destInbox = Open-MailboxInbox ([string]$Params.dest_mailbox)
-    $dest = New-MailFolderUnder $destInbox $Params.parts
+    $dest = New-MailFolderUnder $destInbox $Params.parts ([string]$Params.dest_mailbox)
     $sourceStoreId = ""
     try { $sourceStoreId = [string]$source.Store.StoreID } catch {}
+    $items = $source.Items
+    try { $items.Sort("[ReceivedTime]", $true) } catch {}
     $ids = New-Object System.Collections.ArrayList
-    foreach ($item in $source.Items) {
-        if ($ids.Count -ge [int]$Params.limit) { break }
+    $guard = [Math]::Min([int]$items.Count, 200)
+    for ($n = 1; $n -le $guard -and $ids.Count -lt [int]$Params.limit; $n++) {
         try {
+            $item = $items.Item($n)
             if ([int]$item.Class -ne 43) { continue }
             [void]$ids.Add([string]$item.EntryID)
         } catch {}
     }
     $moved = 0
     $failed = 0
+    $lastError = ""
     $subjects = New-Object System.Collections.ArrayList
     foreach ($id in $ids) {
         try {
@@ -917,16 +965,26 @@ def move_inbox_messages(source_mailbox: str, dest_mailbox: str, folder_name: str
             $null = $item.Move($dest)
             $moved++
             if ($subjects.Count -lt 8) { [void]$subjects.Add($subject) }
-        } catch { $failed++ }
+        } catch {
+            $failed++
+            $lastError = $_.Exception.Message
+        }
+    }
+    if ($moved -eq 0) {
+        if ($ids.Count -eq 0) { throw "No mail was found in that source Inbox." }
+        throw "Outlook refused the move. $lastError"
     }
     $livePath = ""
+    $storeName = ""
     try { $livePath = [string]$dest.FolderPath } catch {}
+    try { $storeName = [string]$dest.Store.DisplayName } catch {}
     Emit-MailOpsJson @{
         ok = $true
         moved = $moved
         failed = $failed
         found = $ids.Count
         folder_path = $livePath
+        store_name = $storeName
         subjects = @($subjects)
     }
 """
@@ -954,10 +1012,18 @@ def list_open_mailboxes() -> dict[str, Any]:
     """Names of the mailbox roots already open in this Outlook window."""
     ps = r"""
     $rows = New-Object System.Collections.ArrayList
-    foreach ($root in $ns.Folders) {
-        $name = [string]$root.Name
-        if (-not $name) { continue }
+    $seen = @{}
+    function Add-MailboxName([string]$name) {
+        if (-not $name) { return }
+        if ($seen.ContainsKey($name)) { return }
+        $seen[$name] = $true
         [void]$rows.Add(@{ name = $name })
+    }
+    for ($i = 1; $i -le $ns.Stores.Count; $i++) {
+        Add-MailboxName ([string]$ns.Stores.Item($i).DisplayName)
+    }
+    for ($i = 1; $i -le $ns.Folders.Count; $i++) {
+        Add-MailboxName ([string]$ns.Folders.Item($i).Name)
     }
     Emit-MailOpsJson @{ ok = $true; mailboxes = @($rows) }
 """
