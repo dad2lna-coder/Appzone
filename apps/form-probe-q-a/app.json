@@ -1,0 +1,14 @@
+{
+  "id": "form-probe-q-a",
+  "name": "Form Probe \"Q&A\"",
+  "description": "Keeps \"quotes\" & breaks. Second line 🧩",
+  "version": "0.1.0",
+  "status": "Draft",
+  "framework": "svelte",
+  "entry": "index.html",
+  "build": "npm",
+  "created": "2026-12-02",
+  "categories": ["Tools"],
+  "icon": "🧩",
+  "accent": "#3b82f6"
+}
