@@ -1,0 +1,171 @@
+name: Import HTML app
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'uploads/**.html'
+      - 'uploads/**.htm'
+  workflow_dispatch:
+    inputs:
+      file:
+        description: Path to an HTML file, such as uploads/foo.html
+        required: false
+        type: string
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: import-html
+  cancel-in-progress: false
+
+jobs:
+  import:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Import HTML files and open pull requests
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT_NAME: ${{ github.event_name }}
+          FILE_INPUT: ${{ github.event.inputs.file }}
+          BEFORE: ${{ github.event.before }}
+          SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+
+          git fetch origin main
+          git config user.name "github-actions[bot]"
+          git config user.email "41898283+github-actions[bot]@users.noreply.github.com"
+
+          note_failure() {
+            local text="$1"
+            {
+              echo "### $html_file"
+              echo ""
+              printf '%s\n' "$text"
+            } >> "$GITHUB_STEP_SUMMARY"
+            failed=1
+          }
+
+          html_files=()
+          if [ "$EVENT_NAME" = "workflow_dispatch" ] && [ -n "${FILE_INPUT}" ]; then
+            html_files+=("$FILE_INPUT")
+          elif [ -z "${BEFORE}" ] || [ "$BEFORE" = "0000000000000000000000000000000000000000" ]; then
+            while IFS= read -r found; do
+              [ -n "$found" ] || continue
+              html_files+=("$found")
+            done < <(find uploads -type f \( -name '*.html' -o -name '*.htm' \) ! -name 'README.md' ! -name '.gitkeep' | sort)
+          else
+            while IFS= read -r found; do
+              [ -n "$found" ] || continue
+              case "$found" in
+                uploads/README.md|uploads/.gitkeep) continue ;;
+                *.html|*.htm) html_files+=("$found") ;;
+              esac
+            done < <(git diff --name-only --diff-filter=A "$BEFORE" "$SHA" -- uploads)
+          fi
+
+          if [ ${#html_files[@]} -eq 0 ]; then
+            echo "No new HTML files" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+
+          failed=0
+          for html_file in "${html_files[@]}"; do
+            git checkout main
+            git reset --hard origin/main
+            git clean -fd
+
+            case "$html_file" in
+              *..*|uploads/README.md|uploads/.gitkeep)
+                note_failure "Failed: refusing \`$html_file\`."
+                continue
+                ;;
+            esac
+
+            if [ ! -f "$html_file" ]; then
+              note_failure "Failed: \`$html_file\` is not on main."
+              continue
+            fi
+
+            echo "Importing $html_file"
+            set +e
+            output=$(node tools/import-html.mjs "$html_file" 2>&1)
+            status=$?
+            set -e
+            if [ "$status" -ne 0 ]; then
+              note_failure "$(printf '%s\n' "Import failed." "" '```' "$(printf '%s\n' "$output" | tail -n 40)" '```')"
+              continue
+            fi
+
+            slug=$(printf '%s\n' "$output" | awk -F= '/^slug=/{print $2}' | tail -n 1)
+            if [ -z "$slug" ]; then
+              note_failure "Import failed: no slug= line in the script output."
+              continue
+            fi
+
+            if git ls-remote --exit-code --heads origin "import/$slug" >/dev/null 2>&1; then
+              echo "Skipped \`$html_file\`: branch \`import/$slug\` already exists." >> "$GITHUB_STEP_SUMMARY"
+              continue
+            fi
+
+            open_prs=$(gh pr list --repo "$GITHUB_REPOSITORY" --head "import/$slug" --state open --json number --jq 'length')
+            if [ "$open_prs" != "0" ]; then
+              echo "Skipped \`$html_file\`: an open pull request already uses \`import/$slug\`." >> "$GITHUB_STEP_SUMMARY"
+              continue
+            fi
+
+            set +e
+            catalog_output=$(node tools/build-catalog.mjs /tmp/apps.json 2>&1)
+            catalog_status=$?
+            set -e
+            if [ "$catalog_status" -ne 0 ]; then
+              note_failure "$(printf '%s\n' "Catalog check failed for \`apps/$slug\`." "" '```' "$(printf '%s\n' "$catalog_output" | tail -n 40)" '```')"
+              continue
+            fi
+
+            git checkout -b "import/$slug"
+            git add "apps/$slug" uploads/
+            if ! git commit -m "feat(apps): import $slug from uploads"; then
+              note_failure "Failed: nothing to commit for \`apps/$slug\`."
+              continue
+            fi
+
+            branch=$(git rev-parse --abbrev-ref HEAD)
+            if [ "$branch" != "import/$slug" ]; then
+              note_failure "Refusing to push \`$branch\`."
+              continue
+            fi
+
+            if ! git push -u origin "import/$slug"; then
+              note_failure "Push failed for \`import/$slug\`."
+              continue
+            fi
+
+            name=$(node -e 'const fs=require("fs"); const m=JSON.parse(fs.readFileSync(process.argv[1],"utf8")); process.stdout.write(m.name||"")' "apps/$slug/app.json")
+            IMPORT_FILE="$html_file" APP_SLUG="$slug" APP_NAME="$name" \
+              node -e 'const fs=require("fs"); const e=process.env; const lines=["Imported from `"+e.IMPORT_FILE+"`.","","- Original file: `"+e.IMPORT_FILE+"`","- New folder: `apps/"+e.APP_SLUG+"`","- Name: "+e.APP_NAME,"","## Checklist","","- [ ] Open the app preview","- [ ] Set status in app.json","- [ ] Split index.html into css/ and js/",""]; fs.writeFileSync("/tmp/pr-body.md", lines.join("\n"));'
+
+            if ! pr_url=$(gh pr create --repo "$GITHUB_REPOSITORY" --base main --head "import/$slug" --title "feat(apps): import $name" --body-file /tmp/pr-body.md); then
+              note_failure "Opening the pull request for \`import/$slug\` failed."
+              continue
+            fi
+
+            echo "Opened $pr_url for \`$html_file\` (\`apps/$slug\`)." >> "$GITHUB_STEP_SUMMARY"
+          done
+
+          if [ "$failed" -ne 0 ]; then
+            exit 1
+          fi

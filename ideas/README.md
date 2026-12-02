@@ -19,3 +19,5 @@ To scaffold by hand:
 ```
 node tools/scaffold-app.mjs ideas/inbox/<file>.md
 ```
+
+Already have a finished HTML app? Drop it in uploads/ instead, see uploads/README.md.
