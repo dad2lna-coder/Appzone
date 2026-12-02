@@ -1,0 +1,253 @@
+name: Scaffold app from idea
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'ideas/inbox/**.md'
+  workflow_dispatch:
+    inputs:
+      idea:
+        description: Path to an idea file, such as ideas/inbox/foo.md
+        required: false
+        type: string
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: scaffold-app
+  cancel-in-progress: false
+
+jobs:
+  scaffold:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Scaffold ideas and open pull requests
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT_NAME: ${{ github.event_name }}
+          IDEA_INPUT: ${{ github.event.inputs.idea }}
+          BEFORE: ${{ github.event.before }}
+          SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+
+          git fetch origin main
+          git config user.name "github-actions[bot]"
+          git config user.email "41898283+github-actions[bot]@users.noreply.github.com"
+
+          ideas=()
+          if [ "$EVENT_NAME" = "workflow_dispatch" ] && [ -n "${IDEA_INPUT}" ]; then
+            ideas+=("$IDEA_INPUT")
+          elif [ -z "${BEFORE}" ] || [ "$BEFORE" = "0000000000000000000000000000000000000000" ]; then
+            while IFS= read -r file; do
+              ideas+=("$file")
+            done < <(find ideas/inbox -maxdepth 1 -type f -name '*.md' | sort)
+          else
+            while IFS= read -r file; do
+              [ -n "$file" ] || continue
+              ideas+=("$file")
+            done < <(git diff --name-only --diff-filter=A "$BEFORE" "$SHA" -- 'ideas/inbox/*.md')
+          fi
+
+          if [ ${#ideas[@]} -eq 0 ]; then
+            echo "No new ideas" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+
+          failed=0
+          for idea in "${ideas[@]}"; do
+            git checkout main
+            git reset --hard origin/main
+            git clean -fd
+
+            case "$idea" in
+              *..*)
+                {
+                  echo "### $idea"
+                  echo ""
+                  echo "Failed: idea path must stay inside \`ideas/inbox/\`."
+                } >> "$GITHUB_STEP_SUMMARY"
+                failed=1
+                continue
+                ;;
+              ideas/inbox/*.md) ;;
+              *)
+                {
+                  echo "### $idea"
+                  echo ""
+                  echo "Failed: idea path must be an \`ideas/inbox/*.md\` file."
+                } >> "$GITHUB_STEP_SUMMARY"
+                failed=1
+                continue
+                ;;
+            esac
+
+            if [ ! -f "$idea" ]; then
+              {
+                echo "### $idea"
+                echo ""
+                echo "Failed: idea file is not on main."
+              } >> "$GITHUB_STEP_SUMMARY"
+              failed=1
+              continue
+            fi
+
+            echo "Scaffolding $idea"
+            set +e
+            output=$(node tools/scaffold-app.mjs "$idea" 2>&1)
+            status=$?
+            set -e
+            if [ "$status" -ne 0 ]; then
+              {
+                echo "### $idea"
+                echo ""
+                echo "Scaffold failed."
+                echo ""
+                echo '```'
+                printf '%s\n' "$output" | tail -n 40
+                echo '```'
+              } >> "$GITHUB_STEP_SUMMARY"
+              failed=1
+              continue
+            fi
+
+            slug=$(printf '%s\n' "$output" | awk -F= '/^slug=/{print $2}' | tail -n 1)
+            if [ -z "$slug" ]; then
+              {
+                echo "### $idea"
+                echo ""
+                echo "Scaffold failed: no slug= line in the script output."
+              } >> "$GITHUB_STEP_SUMMARY"
+              failed=1
+              continue
+            fi
+
+            if git ls-remote --exit-code --heads origin "scaffold/$slug" >/dev/null 2>&1; then
+              echo "Skipped \`$idea\`: branch \`scaffold/$slug\` already exists." >> "$GITHUB_STEP_SUMMARY"
+              continue
+            fi
+
+            open_prs=$(gh pr list --repo "$GITHUB_REPOSITORY" --head "scaffold/$slug" --state open --json number --jq 'length')
+            if [ "$open_prs" != "0" ]; then
+              echo "Skipped \`$idea\`: an open pull request already uses \`scaffold/$slug\`." >> "$GITHUB_STEP_SUMMARY"
+              continue
+            fi
+
+            echo "Building apps/$slug"
+            set +e
+            build_output=$(cd "apps/$slug" && npm ci && npm run build 2>&1)
+            build_status=$?
+            set -e
+            if [ "$build_status" -ne 0 ]; then
+              {
+                echo "### $idea"
+                echo ""
+                echo "Build failed for \`apps/$slug\`."
+                echo ""
+                echo '```'
+                printf '%s\n' "$build_output" | tail -n 40
+                echo '```'
+              } >> "$GITHUB_STEP_SUMMARY"
+              failed=1
+              continue
+            fi
+            rm -rf "apps/$slug/node_modules" "apps/$slug/dist"
+
+            set +e
+            catalog_output=$(node tools/build-catalog.mjs /tmp/apps.json 2>&1)
+            catalog_status=$?
+            set -e
+            if [ "$catalog_status" -ne 0 ]; then
+              {
+                echo "### $idea"
+                echo ""
+                echo "Catalog check failed for \`apps/$slug\`."
+                echo ""
+                echo '```'
+                printf '%s\n' "$catalog_output" | tail -n 40
+                echo '```'
+              } >> "$GITHUB_STEP_SUMMARY"
+              failed=1
+              continue
+            fi
+
+            base=$(basename "$idea")
+            if [ -e "ideas/processed/$base" ]; then
+              {
+                echo "### $idea"
+                echo ""
+                echo "Failed: \`ideas/processed/$base\` already exists."
+              } >> "$GITHUB_STEP_SUMMARY"
+              failed=1
+              continue
+            fi
+
+            git mv "$idea" "ideas/processed/$base"
+            git checkout -b "scaffold/$slug"
+            git add "apps/$slug" ideas/
+            if ! git commit -m "feat(apps): scaffold $slug from idea"; then
+              {
+                echo "### $idea"
+                echo ""
+                echo "Failed: nothing to commit for \`apps/$slug\`."
+              } >> "$GITHUB_STEP_SUMMARY"
+              failed=1
+              continue
+            fi
+
+            branch=$(git rev-parse --abbrev-ref HEAD)
+            if [ "$branch" != "scaffold/$slug" ]; then
+              {
+                echo "### $idea"
+                echo ""
+                echo "Refusing to push \`$branch\`."
+              } >> "$GITHUB_STEP_SUMMARY"
+              failed=1
+              continue
+            fi
+
+            if ! git push -u origin "scaffold/$slug"; then
+              {
+                echo "### $idea"
+                echo ""
+                echo "Push failed for \`scaffold/$slug\`."
+              } >> "$GITHUB_STEP_SUMMARY"
+              failed=1
+              continue
+            fi
+
+            name=$(node -e 'const fs=require("fs"); const m=JSON.parse(fs.readFileSync(process.argv[1],"utf8")); process.stdout.write(m.name||"")' "apps/$slug/app.json")
+            description=$(node -e 'const fs=require("fs"); const m=JSON.parse(fs.readFileSync(process.argv[1],"utf8")); process.stdout.write(m.description||"")' "apps/$slug/app.json")
+
+            IDEA_FILE="$idea" IDEA_BASE="$base" APP_SLUG="$slug" APP_NAME="$name" APP_DESCRIPTION="$description" \
+              node -e 'const fs=require("fs"); const e=process.env; const lines=["Scaffolded from `"+e.IDEA_FILE+"`.","","- Idea file: `"+e.IDEA_FILE+"` (moved to `ideas/processed/"+e.IDEA_BASE+"` in this pull request)","- New folder: `apps/"+e.APP_SLUG+"`","- Name: "+e.APP_NAME,"- Description: "+e.APP_DESCRIPTION,"","The build passed.","","## Checklist","","- [ ] Review the README idea","- [ ] Start building in src/","- [ ] Set status in app.json when ready",""]; fs.writeFileSync("/tmp/pr-body.md", lines.join("\n"));'
+
+            if ! pr_url=$(gh pr create --repo "$GITHUB_REPOSITORY" --base main --head "scaffold/$slug" --title "feat(apps): scaffold $name" --body-file /tmp/pr-body.md); then
+              {
+                echo "### $idea"
+                echo ""
+                echo "Opening the pull request for \`scaffold/$slug\` failed."
+              } >> "$GITHUB_STEP_SUMMARY"
+              failed=1
+              continue
+            fi
+
+            echo "Opened $pr_url for \`$idea\` (\`apps/$slug\`)." >> "$GITHUB_STEP_SUMMARY"
+          done
+
+          if [ "$failed" -ne 0 ]; then
+            exit 1
+          fi
