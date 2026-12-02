@@ -73,6 +73,15 @@ def load_config() -> dict[str, Any]:
                 cfg.update(_strip_secrets(raw))
         except Exception:
             pass
+    mode_cfg = cfg.get("mode")
+    if isinstance(mode_cfg, dict) and "operating_mode" in mode_cfg:
+        cfg["demo_mode"] = mode_cfg.get("operating_mode") == "demo"
+    mailbox_cfg = cfg.get("mailbox")
+    if isinstance(mailbox_cfg, dict):
+        if not cfg.get("source_mailbox"):
+            cfg["source_mailbox"] = str(mailbox_cfg.get("source_mailbox_upn") or "")
+        if not cfg.get("shared_mailbox"):
+            cfg["shared_mailbox"] = str(mailbox_cfg.get("destination_shared_mailbox_upn") or "")
     # Safety guardrail: read-only stays enforced unless explicitly unlocked in later phases
     cfg["read_only_enforced"] = True
     return cfg
@@ -92,6 +101,18 @@ def save_config(updates: dict[str, Any]) -> dict[str, Any]:
     for key in allowed:
         if key in clean:
             cfg[key] = clean[key]
+    if "demo_mode" in clean:
+        mode_cfg = dict(cfg["mode"]) if isinstance(cfg.get("mode"), dict) else {}
+        mode_cfg["operating_mode"] = "demo" if bool(clean["demo_mode"]) else "live"
+        mode_cfg["read_only_enforced"] = True
+        cfg["mode"] = mode_cfg
+    if "source_mailbox" in clean or "shared_mailbox" in clean:
+        mailbox_cfg = dict(cfg["mailbox"]) if isinstance(cfg.get("mailbox"), dict) else {}
+        if "source_mailbox" in clean:
+            mailbox_cfg["source_mailbox_upn"] = str(clean["source_mailbox"] or "")
+        if "shared_mailbox" in clean:
+            mailbox_cfg["destination_shared_mailbox_upn"] = str(clean["shared_mailbox"] or "")
+        cfg["mailbox"] = mailbox_cfg
     cfg["read_only_enforced"] = True
     DATA_DIR.mkdir(parents=True, exist_ok=True)
     CONFIG_PATH.write_text(json.dumps(cfg, indent=2), encoding="utf-8")
@@ -104,30 +125,25 @@ def log_audit_event(action: str, details: str = "") -> None:
         return
     try:
         conn = sqlite3.connect(str(DB_PATH))
-        cols = [r[1] for r in conn.execute("PRAGMA table_info(audit_events)").fetchall()]
-        if not cols:
-            conn.close()
-            return
-        now = datetime.datetime.now(datetime.timezone.utc).isoformat()
-        row: dict[str, Any] = {}
-        for col in cols:
-            cl = col.lower()
-            if cl in ("event_type", "action", "event_name"):
-                row[col] = action
-            elif cl in ("details", "detail", "message", "description", "payload", "metadata_json"):
-                row[col] = details
-            elif cl in ("actor", "user", "created_by"):
-                row[col] = "local_operator"
-            elif cl in ("created_at", "timestamp", "occurred_at"):
-                row[col] = now
-            elif cl in ("severity", "level"):
-                row[col] = "info"
-        if row:
-            keys = ", ".join(row.keys())
-            placeholders = ", ".join("?" for _ in row)
-            conn.execute(f"INSERT INTO audit_events ({keys}) VALUES ({placeholders})", tuple(row.values()))
+        try:
+            exists = conn.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='audit_events'"
+            ).fetchone()
+            if not exists:
+                return
+            now = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+            category = "graph" if action.startswith("graph") else "settings"
+            conn.execute(
+                """
+                INSERT INTO audit_events
+                    (event_time, actor, category, action, severity, details_json)
+                VALUES (?, ?, ?, ?, ?, ?)
+                """,
+                (now, "local_operator", category, action, "info", details),
+            )
             conn.commit()
-        conn.close()
+        finally:
+            conn.close()
     except Exception:
         pass
 
