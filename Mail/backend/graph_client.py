@@ -34,7 +34,7 @@ FORBIDDEN_CONFIG_KEYS = {
 }
 
 DEFAULT_CONFIG: dict[str, Any] = {
-    "demo_mode": True,
+    "demo_mode": False,
     "read_only_enforced": True,
     "tenant_id": "",
     "client_id": "",

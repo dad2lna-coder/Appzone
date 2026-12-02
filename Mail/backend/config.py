@@ -26,8 +26,8 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "port": 8080,
     },
     "mode": {
-        "operating_mode": "demo",
-        "read_only_enforced": True,
+        "operating_mode": "live",
+        "read_only_enforced": False,
     },
     "database": {
         "path": "data/mailops.db",

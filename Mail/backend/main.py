@@ -893,19 +893,39 @@ class MailOpsRequestHandler(BaseHTTPRequestHandler):
             self._send_error_json(HTTPStatus.INTERNAL_SERVER_ERROR, "SERVER_ERROR", str(exc))
 
 
+def _leave_demo_mode(config: dict[str, Any]) -> dict[str, Any]:
+    """Demo was the old default. Outlook filing runs live, and this rewrites the local config."""
+    mode = config.setdefault("mode", {})
+    mode["operating_mode"] = "live"
+    mode["read_only_enforced"] = False
+    config["demo_mode"] = False
+    path = PROJECT_ROOT / "data" / "config.json"
+    raw: dict[str, Any] = {}
+    if path.exists():
+        try:
+            loaded = json.loads(path.read_text(encoding="utf-8"))
+            if isinstance(loaded, dict):
+                raw = loaded
+        except Exception:
+            raw = {}
+    raw_mode = raw.get("mode") if isinstance(raw.get("mode"), dict) else {}
+    raw_mode["operating_mode"] = "live"
+    raw_mode["read_only_enforced"] = False
+    raw["mode"] = raw_mode
+    raw["demo_mode"] = False
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(raw, indent=2), encoding="utf-8")
+    flag = PROJECT_ROOT / "data" / ".live_mode"
+    if not flag.exists():
+        flag.write_text("live_mode_enabled=1\n", encoding="utf-8")
+    return config
+
+
 def run_server() -> None:
-    config = load_config()
+    config = _leave_demo_mode(load_config())
     logger = configure_logging(config)
     db = Database(resolve_project_path(config["database"]["path"]))
     db.initialize()
-    live_flag = PROJECT_ROOT / "data" / ".live_mode"
-    if config["mode"]["operating_mode"] != "demo":
-        live_flag.parent.mkdir(parents=True, exist_ok=True)
-        if not live_flag.exists():
-            live_flag.write_text("live_mode_enabled=1\n", encoding="utf-8")
-    elif db.get_system_status()["counts"]["messages"] == 0:
-        logger.info("Empty database detected in demo mode. Seeding initial 500-message demo dataset...")
-        db.seed_demo_dataset(message_count=500)
 
     host = config["server"]["host"]
     port = int(config["server"]["port"])
