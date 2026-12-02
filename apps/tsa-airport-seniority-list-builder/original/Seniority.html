@@ -1,0 +1,1566 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>TSA Airport Seniority List Builder</title>
+
+  <!-- Tailwind CSS for UI styling -->
+  <script src="https://cdn.tailwindcss.com"></script>
+
+  <!-- SheetJS for Excel (.xlsx / .xls) & CSV parsing -->
+  <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+
+  <!-- jsPDF + AutoTable for full-page, multi-page Portrait PDF exports per airport -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.8.2/jspdf.plugin.autotable.min.js"></script>
+
+  <style>
+    @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;600&display=swap');
+
+    :root {
+      --header-font-size: 16pt;
+      --table-font-size: 9pt;
+    }
+
+    body {
+      font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+      background-color: #f1f5f9;
+      color: #0f172a;
+    }
+
+    .mono {
+      font-family: 'JetBrains Mono', monospace;
+    }
+
+    /* Screen Preview Container */
+    .airport-sheet {
+      background: white;
+      box-shadow: 0 4px 20px -2px rgba(15, 23, 42, 0.08);
+      border: 1px solid #cbd5e1;
+      border-radius: 6px;
+      margin: 0 auto 1.75rem auto;
+      max-width: 8.5in;
+      padding: 0.35in;
+      box-sizing: border-box;
+    }
+
+    /* Master Table per Airport so <thead> repeats on every printed page */
+    .airport-master-table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: var(--table-font-size);
+      line-height: 1.25;
+      table-layout: auto;
+    }
+
+    .airport-master-table thead {
+      display: table-header-group;
+    }
+
+    .airport-master-table tbody {
+      display: table-row-group;
+    }
+
+    .airport-master-table tr {
+      page-break-inside: avoid;
+      break-inside: avoid;
+    }
+
+    .repeating-doc-banner {
+      border-bottom: 2px solid #0f172a;
+      padding-bottom: 6px;
+      margin-bottom: 6px;
+      width: 100%;
+      box-sizing: border-box;
+    }
+
+    .custom-header-title {
+      font-size: var(--header-font-size);
+      font-weight: 800;
+      letter-spacing: -0.02em;
+      color: #0f172a;
+      line-height: 1.15;
+    }
+
+    .col-header-row th {
+      background-color: #1e293b !important;
+      color: #ffffff !important;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      padding: 5px 6px;
+      border: 1px solid #1e293b;
+      text-align: left;
+      white-space: nowrap;
+      -webkit-print-color-adjust: exact;
+      print-color-adjust: exact;
+    }
+
+    .group-banner-row td {
+      background-color: #e2e8f0 !important;
+      color: #0f172a !important;
+      font-weight: 800;
+      padding: 5px 8px;
+      border: 1px solid #94a3b8;
+      -webkit-print-color-adjust: exact;
+      print-color-adjust: exact;
+    }
+
+    .data-row td {
+      padding: 3.5px 6px;
+      border: 1px solid #cbd5e1;
+      color: #0f172a;
+    }
+
+    .data-row:nth-child(even) td {
+      background-color: #f8fafc;
+      -webkit-print-color-adjust: exact;
+      print-color-adjust: exact;
+    }
+
+    .tie-highlight {
+      background-color: #fef3c7 !important;
+      font-weight: 700;
+      color: #92400e !important;
+      -webkit-print-color-adjust: exact;
+      print-color-adjust: exact;
+    }
+
+    .nowrap-cell {
+      white-space: nowrap;
+    }
+
+    /* Portrait Print Rules */
+    @page {
+      size: letter portrait;
+      margin: 0.35in;
+    }
+
+    @media print {
+      body {
+        background: #ffffff !important;
+        margin: 0 !important;
+        padding: 0 !important;
+      }
+
+      .no-print {
+        display: none !important;
+      }
+
+      #sheetsContainer {
+        padding: 0 !important;
+        margin: 0 !important;
+      }
+
+      .airport-sheet {
+        box-shadow: none !important;
+        border: none !important;
+        border-radius: 0 !important;
+        margin: 0 !important;
+        padding: 0 !important;
+        max-width: 100% !important;
+        width: 100% !important;
+      }
+
+      /* Keep separation of airports on print without dead space inside an airport */
+      .airport-sheet + .airport-sheet {
+        page-break-before: always;
+        break-before: page;
+      }
+
+      .page-break-group {
+        page-break-before: always;
+        break-before: page;
+      }
+    }
+  </style>
+</head>
+
+<body class="min-h-screen flex flex-col">
+
+  <!-- Top Control Bar (Hidden when printing) -->
+  <header class="no-print bg-slate-900 text-white border-b border-slate-800 sticky top-0 z-30 shadow-md">
+    <div class="max-w-7xl mx-auto px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+      <div class="flex items-center gap-3">
+        <div class="w-9 h-9 rounded-lg bg-blue-600 flex items-center justify-center font-extrabold text-lg shadow-inner">
+          SL
+        </div>
+        <div>
+          <h1 class="font-bold text-base tracking-tight flex items-center gap-2">
+            Airport Seniority List Builder
+            <span class="text-xs font-medium bg-slate-800 text-blue-300 border border-slate-700 px-2 py-0.5 rounded">Portrait Print &amp; Multi-PDF</span>
+          </h1>
+          <p id="topRuleSubtitle" class="text-xs text-slate-400">
+            Shift Bid: BUE (EOD &rarr; SCD &rarr; Random) | STSO (SD &rarr; EOD &rarr; SCD &rarr; Random) &nbsp;&bull;&nbsp; Leave Bid: All Positions (EOD &rarr; SCD &rarr; Random)
+          </p>
+        </div>
+      </div>
+
+      <div class="flex flex-wrap items-center gap-2">
+        <button id="openPasteModalBtn" class="px-3 py-1.5 rounded bg-slate-800 hover:bg-slate-700 border border-slate-600 text-xs font-semibold flex items-center gap-1.5 transition">
+          <svg class="w-4 h-4 text-blue-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2"/></svg>
+          Dump / Paste Roster
+        </button>
+
+        <label class="px-3 py-1.5 rounded bg-slate-800 hover:bg-slate-700 border border-slate-600 text-xs font-semibold flex items-center gap-1.5 cursor-pointer transition">
+          <svg class="w-4 h-4 text-emerald-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12"/></svg>
+          Upload Excel / CSV
+          <input type="file" id="fileUploadInput" accept=".csv,.xlsx,.xls,.txt" class="hidden" />
+        </label>
+
+        <button id="rerollRandomBtn" title="Generate new unique 6-digit random numbers for all employees" class="px-3 py-1.5 rounded bg-slate-800 hover:bg-slate-700 border border-slate-600 text-xs font-semibold flex items-center gap-1.5 transition">
+          <svg class="w-4 h-4 text-amber-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"/></svg>
+          Re-Draw Random #s
+        </button>
+
+        <button id="clearRosterBtn" title="Clear all loaded employees" class="px-3 py-1.5 rounded bg-slate-800 hover:bg-rose-950 border border-slate-600 hover:border-rose-700 text-xs font-semibold text-slate-300 hover:text-rose-200 flex items-center gap-1.5 transition">
+          Clear Data
+        </button>
+
+        <div class="h-5 w-px bg-slate-700 mx-1"></div>
+
+        <button id="printBtn" class="px-3.5 py-1.5 rounded bg-blue-600 hover:bg-blue-500 text-white text-xs font-bold flex items-center gap-1.5 shadow transition">
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17 17h2a2 2 0 002-2v-4a2 2 0 00-2-2H5a2 2 0 00-2 2v4a2 2 0 002 2h2m2 4h6a2 2 0 002-2v-4a2 2 0 00-2-2H9a2 2 0 00-2 2v4a2 2 0 002 2zm8-12V5a2 2 0 00-2-2H9a2 2 0 00-2 2v4h10z"/></svg>
+          Print (Portrait)
+        </button>
+
+        <button id="exportPdfsBtn" class="px-3.5 py-1.5 rounded bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold flex items-center gap-1.5 shadow transition">
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 10v6m0 0l-3-3m3 3l3-3m2 8H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"/></svg>
+          Export Separate Airport PDFs
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <!-- Configuration Toolbar (Hidden when printing) -->
+  <section class="no-print bg-white border-b border-slate-200 shadow-sm">
+    <div class="max-w-7xl mx-auto px-4 py-3.5 grid grid-cols-1 md:grid-cols-12 gap-4 items-end">
+
+      <!-- Header Title & Font Controls -->
+      <div class="md:col-span-3 space-y-1.5">
+        <label class="block text-xs font-bold uppercase tracking-wider text-slate-600">
+          Repeating Header Name &amp; Font Size
+        </label>
+        <div class="flex gap-2">
+          <input
+            type="text"
+            id="headerTitleInput"
+            value="OFFICIAL SENIORITY LIST"
+            placeholder="Enter Custom Header Title..."
+            class="flex-1 rounded border border-slate-300 px-2.5 py-1.5 text-sm font-semibold text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500"
+          />
+        </div>
+        <div class="flex items-center gap-3 pt-1">
+          <div class="flex items-center gap-1.5 flex-1">
+            <span class="text-[11px] text-slate-500 whitespace-nowrap">Hdr:</span>
+            <input type="range" id="headerFontSizeSlider" min="11" max="26" value="16" class="w-full accent-blue-600" />
+            <span id="headerFontSizeLabel" class="text-xs font-bold mono text-slate-700 w-8 text-right">16pt</span>
+          </div>
+          <div class="flex items-center gap-1.5 flex-1">
+            <span class="text-[11px] text-slate-500 whitespace-nowrap">Tbl:</span>
+            <input type="range" id="tableFontSizeSlider" min="7" max="13" step="0.5" value="9" class="w-full accent-blue-600" />
+            <span id="tableFontSizeLabel" class="text-xs font-bold mono text-slate-700 w-8 text-right">9pt</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- Bid Type & Grouping Mode -->
+      <div class="md:col-span-4 space-y-1.5">
+        <div class="grid grid-cols-2 gap-2">
+          <div>
+            <label class="block text-xs font-bold uppercase tracking-wider text-slate-600 mb-1">
+              Bid Type (STSO Rule)
+            </label>
+            <div class="grid grid-cols-2 gap-1 bg-slate-100 p-1 rounded-lg border border-slate-200">
+              <button type="button" data-bid="shift" class="bid-btn py-1.5 px-2 rounded-md text-xs font-bold bg-white text-blue-700 shadow-sm transition" title="Shift Bid: STSOs sort by SD -> EOD -> SCD -> Random #">
+                Shift Bid
+              </button>
+              <button type="button" data-bid="leave" class="bid-btn py-1.5 px-2 rounded-md text-xs font-bold text-slate-600 hover:text-slate-900 transition" title="Leave Bid: All positions (including STSO) sort by EOD -> SCD -> Random #">
+                Leave Bid
+              </button>
+            </div>
+          </div>
+
+          <div>
+            <label class="block text-xs font-bold uppercase tracking-wider text-slate-600 mb-1">
+              Grouping Mode
+            </label>
+            <div class="grid grid-cols-2 gap-1 bg-slate-100 p-1 rounded-lg border border-slate-200">
+              <button type="button" data-mode="bue_split" class="mode-btn py-1.5 px-2 rounded-md text-xs font-bold bg-white text-blue-700 shadow-sm transition">
+                BUE / Non-BUE
+              </button>
+              <button type="button" data-mode="individual" class="mode-btn py-1.5 px-2 rounded-md text-xs font-bold text-slate-600 hover:text-slate-900 transition">
+                By Position
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <div class="flex items-center justify-between text-xs text-slate-600 pt-1">
+          <label class="inline-flex items-center gap-1.5 cursor-pointer">
+            <input type="checkbox" id="activeOnlyCheckbox" checked class="rounded border-slate-300 text-blue-600 focus:ring-blue-500" />
+            <span>Active Employees Only</span>
+          </label>
+          <label class="inline-flex items-center gap-1.5 cursor-pointer" title="Sub-group FT and PT within each section">
+            <input type="checkbox" id="splitFtPtCheckbox" class="rounded border-slate-300 text-blue-600 focus:ring-blue-500" />
+            <span>Split FT / PT</span>
+          </label>
+        </div>
+      </div>
+
+      <!-- Airport Entity Filter -->
+      <div class="md:col-span-3 space-y-1.5">
+        <div class="flex items-center justify-between">
+          <label class="block text-xs font-bold uppercase tracking-wider text-slate-600">
+            Airport Entities
+          </label>
+          <div class="space-x-1.5 text-xs">
+            <button id="selectAllAirportsBtn" class="text-blue-600 hover:underline font-medium">All</button>
+            <span class="text-slate-300">|</span>
+            <button id="clearAirportsBtn" class="text-slate-500 hover:underline font-medium">None</button>
+          </div>
+        </div>
+        <div id="airportFilterPills" class="flex flex-wrap gap-1.5 p-1.5 rounded border border-slate-200 bg-slate-50 min-h-[36px] items-center">
+          <span class="text-xs text-slate-400 italic">No airports loaded yet</span>
+        </div>
+        <div class="text-[11px] text-slate-500">
+          Each airport is its own entity &amp; exports to its own PDF.
+        </div>
+      </div>
+
+      <!-- Position Filter & Print Flow -->
+      <div class="md:col-span-2 space-y-1.5">
+        <label class="block text-xs font-bold uppercase tracking-wider text-slate-600">
+          Positions Included
+        </label>
+        <div id="positionFilterPills" class="flex flex-wrap gap-1">
+          <!-- Populated by JS -->
+        </div>
+        <div class="pt-1">
+          <label class="inline-flex items-center gap-1.5 cursor-pointer text-xs text-slate-600" title="Keep groups compact on the same page within an airport to avoid dead space">
+            <input type="checkbox" id="compactGroupsCheckbox" checked class="rounded border-slate-300 text-blue-600 focus:ring-blue-500" />
+            <span>Compact Flow (No Dead Space)</span>
+          </label>
+        </div>
+      </div>
+
+    </div>
+
+    <!-- Summary Bar -->
+    <div class="bg-slate-50 border-t border-slate-200 px-4 py-1.5">
+      <div class="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600">
+        <div id="statsSummaryText" class="font-medium">
+          No roster loaded. Upload an Excel/CSV file or paste your roster data to build the seniority list.
+        </div>
+        <div class="flex items-center gap-3">
+          <span class="inline-flex items-center gap-1">
+            <span class="w-2.5 h-2.5 rounded-sm bg-amber-200 border border-amber-500 inline-block"></span>
+            Highlighted Random # &amp; <span class="px-1 py-0.5 rounded bg-amber-500 text-white font-bold text-[9px]">TIE-BRK</span> in Name = Tie-Breaker Used
+          </span>
+          <span id="pdfExportStatus" class="font-bold text-emerald-700 hidden"></span>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Main Printable / Preview Area -->
+  <main class="flex-1 py-6 px-4">
+    <div id="sheetsContainer"></div>
+  </main>
+
+  <!-- Roster Dump / Paste Modal -->
+  <div id="pasteModal" class="no-print fixed inset-0 bg-slate-900/60 backdrop-blur-sm z-50 hidden items-center justify-center p-4">
+    <div class="bg-white rounded-xl shadow-2xl border border-slate-200 max-w-4xl w-full overflow-hidden flex flex-col max-h-[90vh]">
+      <div class="px-5 py-3.5 bg-slate-900 text-white flex items-center justify-between">
+        <div>
+          <h2 class="font-bold text-base">Dump / Paste Roster Data (CSV or Excel Tab-Separated)</h2>
+          <p class="text-xs text-slate-300">Copy rows directly from Excel/SharePoint or paste raw CSV text with headers.</p>
+        </div>
+        <button id="closePasteModalBtn" class="text-slate-400 hover:text-white text-xl leading-none">&times;</button>
+      </div>
+      <div class="p-5 flex-1 overflow-y-auto space-y-3">
+        <div class="bg-blue-50 border border-blue-200 rounded-lg p-3 text-xs text-blue-900 space-y-1">
+          <div class="font-bold">Recognized Columns (Flexible Header Matching):</div>
+          <div>
+            <code class="font-mono bg-white px-1 py-0.5 rounded border">Proper_Name</code> (or <code class="font-mono bg-white px-1 py-0.5 rounded border">Last_Name</code> + <code class="font-mono bg-white px-1 py-0.5 rounded border">First_Name</code>),
+            <code class="font-mono bg-white px-1 py-0.5 rounded border">Airport</code>,
+            <code class="font-mono bg-white px-1 py-0.5 rounded border">Position</code> (TSO, LTSO, ESTI, MSTI, STSO),
+            <code class="font-mono bg-white px-1 py-0.5 rounded border">EOD</code>,
+            <code class="font-mono bg-white px-1 py-0.5 rounded border">SCD</code>,
+            <code class="font-mono bg-white px-1 py-0.5 rounded border">SD</code>,
+            <code class="font-mono bg-white px-1 py-0.5 rounded border">Status</code> (FT/PT),
+            <code class="font-mono bg-white px-1 py-0.5 rounded border">Employment_Status</code> (Active/Inactive),
+            and optional <code class="font-mono bg-white px-1 py-0.5 rounded border">Random_Number</code>.
+          </div>
+        </div>
+        <textarea
+          id="rawRosterTextarea"
+          rows="14"
+          placeholder="Paste your CSV or tab-delimited Excel roster here (including the header row)..."
+          class="w-full rounded-lg border border-slate-300 p-3 font-mono text-xs text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500"
+        ></textarea>
+      </div>
+      <div class="px-5 py-3 bg-slate-100 border-t border-slate-200 flex items-center justify-between gap-2">
+        <span class="text-xs text-slate-500">All processing happens locally in your browser.</span>
+        <div class="flex items-center gap-2">
+          <button id="cancelPasteBtn" class="px-4 py-1.5 rounded border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700">
+            Cancel
+          </button>
+          <button id="applyPasteBtn" class="px-4 py-1.5 rounded bg-blue-600 hover:bg-blue-500 text-xs font-bold text-white shadow">
+            Load Roster &amp; Calculate Seniority
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    // Seniority Rules Constants
+    const BUE_POSITIONS = ['TSO', 'LTSO', 'ESTI', 'MSTI'];
+    const NON_BUE_POSITIONS = ['STSO'];
+    const ALL_KNOWN_POSITIONS = ['TSO', 'LTSO', 'ESTI', 'MSTI', 'STSO'];
+
+    // Application State (Initialized empty - no sample data)
+    let state = {
+      employees: [],
+      bidType: 'shift', // 'shift' (STSO uses SD -> EOD -> SCD -> Random) | 'leave' (All positions use EOD -> SCD -> Random)
+      groupingMode: 'bue_split', // 'bue_split' | 'individual'
+      selectedAirports: new Set(),
+      selectedPositions: new Set(ALL_KNOWN_POSITIONS),
+      activeOnly: true,
+      splitFtPt: false,
+      compactGroups: true,
+      headerTitle: 'OFFICIAL SENIORITY LIST',
+      headerFontSize: 16,
+      tableFontSize: 9
+    };
+
+    // Unique 6-digit Random Pool Generator (100000 - 999999, no duplicates)
+    function generateUniqueSixDigitNumbers(count, existingSet = new Set()) {
+      const results = [];
+      while (results.length < count) {
+        const candidate = Math.floor(100000 + Math.random() * 900000);
+        if (!existingSet.has(candidate)) {
+          existingSet.add(candidate);
+          results.push(candidate);
+        }
+      }
+      return results;
+    }
+
+    // Parse Date Helper -> returns YYYY-MM-DD string or ''
+    function normalizeDateString(val) {
+      if (val === undefined || val === null) return '';
+      const str = String(val).trim();
+      if (!str) return '';
+
+      // Excel serial date check
+      if (/^\d{5}(\.\d+)?$/.test(str)) {
+        const serial = parseFloat(str);
+        const utcDays = Math.floor(serial - 25569);
+        const utcValue = utcDays * 86400;
+        const dateInfo = new Date(utcValue * 1000);
+        if (!isNaN(dateInfo.getTime())) {
+          return dateInfo.toISOString().slice(0, 10);
+        }
+      }
+
+      // Already YYYY-MM-DD
+      if (/^\d{4}-\d{2}-\d{2}/.test(str)) {
+        return str.slice(0, 10);
+      }
+
+      // MM/DD/YYYY or M/D/YYYY
+      const mdy = str.match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{2,4})/);
+      if (mdy) {
+        const m = mdy[1].padStart(2, '0');
+        const d = mdy[2].padStart(2, '0');
+        let y = mdy[3];
+        if (y.length === 2) y = (parseInt(y, 10) > 50 ? '19' : '20') + y;
+        return `${y}-${m}-${d}`;
+      }
+
+      const parsed = new Date(str);
+      if (!isNaN(parsed.getTime())) {
+        return parsed.toISOString().slice(0, 10);
+      }
+      return str;
+    }
+
+    // Compare two normalized YYYY-MM-DD dates (Earlier date = more senior = -1)
+    // Missing dates sort to the bottom (+1)
+    function compareDatesAsc(dateA, dateB) {
+      const aEmpty = !dateA || dateA === '';
+      const bEmpty = !dateB || dateB === '';
+      if (aEmpty && bEmpty) return 0;
+      if (aEmpty) return 1;
+      if (bEmpty) return -1;
+      if (dateA < dateB) return -1;
+      if (dateA > dateB) return 1;
+      return 0;
+    }
+
+    // Determine if a position is BUE or Non-BUE
+    function getBargainingCategory(position) {
+      const pos = (position || '').toUpperCase().trim();
+      if (BUE_POSITIONS.includes(pos)) return 'BUE';
+      if (NON_BUE_POSITIONS.includes(pos)) return 'NON-BUE';
+      return 'NON-BUE';
+    }
+
+    // Seniority Comparator + Tie-break detector
+    function usesSdForSorting(position) {
+      return state.bidType === 'shift' && getBargainingCategory(position) === 'NON-BUE';
+    }
+
+    function sortBySeniority(list) {
+      const sorted = [...list].sort((a, b) => {
+        const useSd = usesSdForSorting(a.position);
+        if (!useSd) {
+          const eodCmp = compareDatesAsc(a.eod, b.eod);
+          if (eodCmp !== 0) return eodCmp;
+          const scdCmp = compareDatesAsc(a.scd, b.scd);
+          if (scdCmp !== 0) return scdCmp;
+          return a.randomNum - b.randomNum;
+        } else {
+          const sdCmp = compareDatesAsc(a.sd, b.sd);
+          if (sdCmp !== 0) return sdCmp;
+          const eodCmp = compareDatesAsc(a.eod, b.eod);
+          if (eodCmp !== 0) return eodCmp;
+          const scdCmp = compareDatesAsc(a.scd, b.scd);
+          if (scdCmp !== 0) return scdCmp;
+          return a.randomNum - b.randomNum;
+        }
+      });
+
+      // Mark rows where the 6-digit random number actually broke a tie with an adjacent peer
+      for (let i = 0; i < sorted.length; i++) {
+        sorted[i].usedRandomTieBreaker = false;
+      }
+      for (let i = 0; i < sorted.length - 1; i++) {
+        const curr = sorted[i];
+        const next = sorted[i + 1];
+        const useSd = usesSdForSorting(curr.position);
+        if (!useSd) {
+          if (curr.eod === next.eod && curr.scd === next.scd && curr.eod !== '') {
+            curr.usedRandomTieBreaker = true;
+            next.usedRandomTieBreaker = true;
+          }
+        } else {
+          if (curr.sd === next.sd && curr.eod === next.eod && curr.scd === next.scd && (curr.sd !== '' || curr.eod !== '')) {
+            curr.usedRandomTieBreaker = true;
+            next.usedRandomTieBreaker = true;
+          }
+        }
+      }
+      return sorted;
+    }
+
+    // Flexible Column Finder
+    function getField(rowObj, candidates) {
+      const keys = Object.keys(rowObj);
+      for (const cand of candidates) {
+        const exact = keys.find(k => k.trim().toLowerCase() === cand.toLowerCase());
+        if (exact !== undefined && rowObj[exact] !== undefined && rowObj[exact] !== null) {
+          return String(rowObj[exact]).trim();
+        }
+      }
+      for (const cand of candidates) {
+        const partial = keys.find(k => k.trim().toLowerCase().includes(cand.toLowerCase()));
+        if (partial !== undefined && rowObj[partial] !== undefined && rowObj[partial] !== null) {
+          return String(rowObj[partial]).trim();
+        }
+      }
+      return '';
+    }
+
+    // Normalize raw JSON rows into structured employee objects with unique 6-digit random numbers
+    function ingestRosterObjects(rawRows) {
+      const usedRandoms = new Set();
+      const cleaned = [];
+
+      rawRows.forEach((row, idx) => {
+        const lastName = getField(row, ['Last_Name', 'Last Name', 'LastName', 'Surname']);
+        const firstName = getField(row, ['First_Name', 'First Name', 'FirstName']);
+        let properName = getField(row, ['Proper_Name', 'Proper Name', 'Employee Name', 'Full Name', 'Name']);
+
+        if (!properName && (lastName || firstName)) {
+          properName = `${lastName}${lastName && firstName ? ', ' : ''}${firstName}`;
+        }
+        if (!properName) return; // Skip blank rows
+
+        const airport = (getField(row, ['Airport', 'Station', 'Hub', 'Location']) || 'UNASSIGNED').toUpperCase();
+        const position = (getField(row, ['Position', 'Job Title', 'Role', 'Title_Code']) || 'TSO').toUpperCase();
+        const status = (getField(row, ['Status', 'FT/PT', 'Schedule_Type']) || 'FT').toUpperCase();
+        const empStatus = getField(row, ['Employment_Status', 'Employment Status', 'Emp_Status']) || 'Active';
+
+        const eod = normalizeDateString(getField(row, ['EOD', 'Entry on Duty', 'EOD_Date']));
+        const scd = normalizeDateString(getField(row, ['SCD', 'Service Computation Date', 'SCD_Date']));
+        const sd = normalizeDateString(getField(row, ['SD', 'Selection Date', 'Supervisor Date', 'STSO_Date', 'Promotion_Date']));
+        const empId = getField(row, ['Title', 'ID', 'Employee_ID', 'EDIPI']) || `EMP-${String(idx + 1).padStart(4, '0')}`;
+
+        // Check if row already has a valid 6-digit random number
+        let existingRand = getField(row, ['Random_Number', 'Random Number', 'Random', 'Tie_Breaker', 'Lottery']);
+        let randInt = null;
+        if (/^\d{6}$/.test(existingRand)) {
+          const parsed = parseInt(existingRand, 10);
+          if (!usedRandoms.has(parsed)) {
+            randInt = parsed;
+            usedRandoms.add(parsed);
+          }
+        }
+        if (randInt === null) {
+          randInt = generateUniqueSixDigitNumbers(1, usedRandoms)[0];
+        }
+
+        cleaned.push({
+          id: empId,
+          properName,
+          lastName,
+          firstName,
+          airport,
+          position,
+          status,
+          employmentStatus: empStatus,
+          eod,
+          scd,
+          sd,
+          randomNum: randInt,
+          usedRandomTieBreaker: false
+        });
+      });
+
+      state.employees = cleaned;
+
+      // Populate airport & position filters
+      const airports = Array.from(new Set(cleaned.map(e => e.airport))).sort();
+      state.selectedAirports = new Set(airports);
+
+      const positions = Array.from(new Set([...ALL_KNOWN_POSITIONS, ...cleaned.map(e => e.position)]));
+      state.selectedPositions = new Set(positions);
+
+      renderFilterControls();
+      renderSenioritySheets();
+    }
+
+    // Parse CSV/TSV string using SheetJS
+    function loadFromDelimitedText(text) {
+      if (!text || !text.trim()) return;
+      const workbook = XLSX.read(text, { type: 'string', raw: true });
+      const firstSheetName = workbook.SheetNames[0];
+      const worksheet = workbook.Sheets[firstSheetName];
+      const jsonRows = XLSX.utils.sheet_to_json(worksheet, { defval: '' });
+      ingestRosterObjects(jsonRows);
+    }
+
+    // Re-draw all 6-digit unique random numbers
+    function redrawAllRandomNumbers() {
+      if (state.employees.length === 0) return;
+      const used = new Set();
+      const pool = generateUniqueSixDigitNumbers(state.employees.length, used);
+      state.employees.forEach((emp, idx) => {
+        emp.randomNum = pool[idx];
+      });
+      renderSenioritySheets();
+    }
+
+    // Render Filter Pills for Airports & Positions
+    function renderFilterControls() {
+      const airportContainer = document.getElementById('airportFilterPills');
+      const allAirports = Array.from(new Set(state.employees.map(e => e.airport))).sort();
+
+      if (allAirports.length === 0) {
+        airportContainer.innerHTML = `<span class="text-xs text-slate-400 italic">No airports loaded yet</span>`;
+      } else {
+        airportContainer.innerHTML = allAirports.map(code => {
+          const active = state.selectedAirports.has(code);
+          const count = state.employees.filter(e => e.airport === code && (!state.activeOnly || e.employmentStatus.toLowerCase() === 'active')).length;
+          return `
+            <button
+              type="button"
+              data-airport="${code}"
+              class="airport-pill px-2 py-0.5 rounded text-xs font-bold border transition flex items-center gap-1 ${
+                active
+                  ? 'bg-blue-600 text-white border-blue-600 shadow-sm'
+                  : 'bg-white text-slate-600 border-slate-300 hover:bg-slate-100'
+              }"
+            >
+              <span>${code}</span>
+              <span class="text-[10px] ${active ? 'text-blue-100' : 'text-slate-400'}">(${count})</span>
+            </button>
+          `;
+        }).join('');
+
+        airportContainer.querySelectorAll('.airport-pill').forEach(btn => {
+          btn.addEventListener('click', () => {
+            const code = btn.getAttribute('data-airport');
+            if (state.selectedAirports.has(code)) {
+              state.selectedAirports.delete(code);
+            } else {
+              state.selectedAirports.add(code);
+            }
+            renderFilterControls();
+            renderSenioritySheets();
+          });
+        });
+      }
+
+      // Position Pills
+      const posContainer = document.getElementById('positionFilterPills');
+      const discoveredPositions = Array.from(new Set(state.employees.map(e => e.position)));
+      const allPositions = Array.from(new Set([
+        ...ALL_KNOWN_POSITIONS,
+        ...discoveredPositions
+      ]));
+
+      posContainer.innerHTML = allPositions.map(pos => {
+        const active = state.selectedPositions.has(pos);
+        const isBue = getBargainingCategory(pos) === 'BUE';
+        return `
+          <button
+            type="button"
+            data-pos="${pos}"
+            class="pos-pill px-2 py-0.5 rounded text-[11px] font-bold border transition ${
+              active
+                ? isBue
+                  ? 'bg-slate-800 text-white border-slate-800'
+                  : 'bg-indigo-700 text-white border-indigo-700'
+                : 'bg-white text-slate-500 border-slate-300 hover:bg-slate-100'
+            }"
+          >
+            ${pos}
+          </button>
+        `;
+      }).join('');
+
+      posContainer.querySelectorAll('.pos-pill').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const pos = btn.getAttribute('data-pos');
+          if (state.selectedPositions.has(pos)) {
+            state.selectedPositions.delete(pos);
+          } else {
+            state.selectedPositions.add(pos);
+          }
+          renderFilterControls();
+          renderSenioritySheets();
+        });
+      });
+    }
+
+    // Build Sub-Groups for an Airport's filtered employees
+    function buildAirportGroups(airportEmployees) {
+      const groups = [];
+      const isShiftBid = state.bidType === 'shift';
+
+      if (state.groupingMode === 'bue_split') {
+        const bueList = airportEmployees.filter(e => getBargainingCategory(e.position) === 'BUE');
+        const nonBueList = airportEmployees.filter(e => getBargainingCategory(e.position) === 'NON-BUE');
+
+        if (bueList.length > 0) {
+          groups.push({
+            title: 'BUE SENIORITY (TSO / LTSO / ESTI / MSTI)',
+            ruleLabel: 'Order: 1. EOD  |  2. SCD  |  3. Unique 6-Digit Random #',
+            category: 'BUE',
+            employees: bueList
+          });
+        }
+        if (nonBueList.length > 0) {
+          groups.push({
+            title: 'NON-BUE SENIORITY (STSO)',
+            ruleLabel: isShiftBid
+              ? 'Shift Bid Order: 1. SD  |  2. EOD  |  3. SCD  |  4. Unique 6-Digit Random # (If Needed)'
+              : 'Leave Bid Order: 1. EOD  |  2. SCD  |  3. Unique 6-Digit Random # (SD Ignored)',
+            category: 'NON-BUE',
+            employees: nonBueList
+          });
+        }
+      } else {
+        // Individual Positions mode: ordered TSO, LTSO, ESTI, MSTI, STSO, then any other
+        const orderedPositions = [
+          ...ALL_KNOWN_POSITIONS,
+          ...Array.from(new Set(airportEmployees.map(e => e.position))).filter(p => !ALL_KNOWN_POSITIONS.includes(p))
+        ];
+
+        orderedPositions.forEach(pos => {
+          const matching = airportEmployees.filter(e => e.position === pos);
+          if (matching.length > 0) {
+            const cat = getBargainingCategory(pos);
+            const useSd = cat === 'NON-BUE' && isShiftBid;
+            groups.push({
+              title: `${pos} - ${cat === 'BUE' ? 'BUE POSITION' : 'NON-BUE POSITION'}`,
+              ruleLabel: useSd
+                ? 'Shift Bid Seniority: SD -> EOD -> SCD -> 6-Digit Random #'
+                : `${isShiftBid ? 'Shift Bid' : 'Leave Bid'} Seniority: EOD -> SCD -> 6-Digit Random #`,
+              category: cat,
+              employees: matching
+            });
+          }
+        });
+      }
+
+      // Optional FT / PT sub-splitting
+      if (!state.splitFtPt) {
+        return groups.map(g => ({
+          ...g,
+          employees: sortBySeniority(g.employees)
+        }));
+      }
+
+      const expandedGroups = [];
+      groups.forEach(g => {
+        const ft = g.employees.filter(e => e.status === 'FT');
+        const pt = g.employees.filter(e => e.status === 'PT');
+        const other = g.employees.filter(e => e.status !== 'FT' && e.status !== 'PT');
+
+        if (ft.length > 0) {
+          expandedGroups.push({
+            ...g,
+            title: `${g.title} - FULL-TIME (FT)`,
+            employees: sortBySeniority(ft)
+          });
+        }
+        if (pt.length > 0) {
+          expandedGroups.push({
+            ...g,
+            title: `${g.title} - PART-TIME (PT)`,
+            employees: sortBySeniority(pt)
+          });
+        }
+        if (other.length > 0) {
+          expandedGroups.push({
+            ...g,
+            title: `${g.title} - OTHER STATUS`,
+            employees: sortBySeniority(other)
+          });
+        }
+      });
+
+      return expandedGroups;
+    }
+
+    function getFilteredEmployees() {
+      return state.employees.filter(emp => {
+        if (state.activeOnly && emp.employmentStatus.toLowerCase() !== 'active') return false;
+        if (!state.selectedAirports.has(emp.airport)) return false;
+        if (!state.selectedPositions.has(emp.position)) return false;
+        return true;
+      });
+    }
+
+    // Render all Airport Sheets
+    function renderSenioritySheets() {
+      const container = document.getElementById('sheetsContainer');
+      document.documentElement.style.setProperty('--header-font-size', `${state.headerFontSize}pt`);
+      document.documentElement.style.setProperty('--table-font-size', `${state.tableFontSize}pt`);
+
+      // Empty State when no roster data has been loaded yet
+      if (state.employees.length === 0) {
+        document.getElementById('statsSummaryText').textContent =
+          'No roster loaded. Upload an Excel/CSV file or paste your roster data to build the seniority list.';
+
+        container.innerHTML = `
+          <div class="max-w-2xl mx-auto bg-white rounded-xl border-2 border-dashed border-slate-300 p-10 text-center shadow-sm">
+            <div class="w-12 h-12 rounded-full bg-blue-50 text-blue-600 flex items-center justify-center mx-auto mb-3">
+              <svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 17v-2m3 2v-4m3 4v-6m2 10H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"/>
+              </svg>
+            </div>
+            <h2 class="text-base font-bold text-slate-800 mb-1">Ready for Your Roster</h2>
+            <p class="text-xs text-slate-500 mb-5 max-w-md mx-auto">
+              Upload your roster spreadsheet (<code class="font-mono bg-slate-100 px-1 py-0.5 rounded">.xlsx</code> or <code class="font-mono bg-slate-100 px-1 py-0.5 rounded">.csv</code>) or click <strong>Dump / Paste Roster</strong> to paste rows directly from Excel or SharePoint.
+            </p>
+            <div class="flex flex-wrap items-center justify-center gap-3">
+              <button id="emptyStatePasteBtn" class="px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-xs font-bold shadow transition">
+                Dump / Paste Roster
+              </button>
+              <label class="px-4 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-white text-xs font-bold shadow cursor-pointer transition">
+                Upload Excel / CSV File
+                <input type="file" id="emptyStateFileInput" accept=".csv,.xlsx,.xls,.txt" class="hidden" />
+              </label>
+            </div>
+          </div>
+        `;
+
+        const emptyPasteBtn = document.getElementById('emptyStatePasteBtn');
+        if (emptyPasteBtn) {
+          emptyPasteBtn.addEventListener('click', () => {
+            document.getElementById('openPasteModalBtn').click();
+          });
+        }
+        const emptyFileInput = document.getElementById('emptyStateFileInput');
+        if (emptyFileInput) {
+          emptyFileInput.addEventListener('change', (e) => {
+            handleFileUpload(e.target.files[0]);
+            e.target.value = '';
+          });
+        }
+        return;
+      }
+
+      const filteredEmployees = getFilteredEmployees();
+
+      const airportsToRender = Array.from(state.selectedAirports).sort().filter(code =>
+        filteredEmployees.some(e => e.airport === code)
+      );
+
+      // Build groups first so tie-breaker flags are current for the summary bar
+      const airportGroupsMap = new Map();
+      let totalTies = 0;
+
+      airportsToRender.forEach(airportCode => {
+        const airportStaff = filteredEmployees.filter(e => e.airport === airportCode);
+        const groups = buildAirportGroups(airportStaff);
+        airportGroupsMap.set(airportCode, { airportStaff, groups });
+        groups.forEach(g => {
+          g.employees.forEach(e => {
+            if (e.usedRandomTieBreaker) totalTies++;
+          });
+        });
+      });
+
+      // Update Summary Text
+      const bidLabel = state.bidType === 'shift' ? 'Shift Bid (STSO uses SD)' : 'Leave Bid (All use EOD -> SCD -> Random)';
+      document.getElementById('statsSummaryText').innerHTML = `
+        Showing <strong>${filteredEmployees.length}</strong> employee${filteredEmployees.length === 1 ? '' : 's'} across
+        <strong>${airportsToRender.length}</strong> airport entit${airportsToRender.length === 1 ? 'y' : 'ies'}
+        ${airportsToRender.length ? `(${airportsToRender.join(', ')})` : ''} &nbsp;&bull;&nbsp;
+        Bid Type: <strong>${bidLabel}</strong> &nbsp;&bull;&nbsp;
+        Grouping: <strong>${state.groupingMode === 'bue_split' ? 'BUE & Non-BUE' : 'Individual Positions'}</strong>
+        ${totalTies > 0 ? `&nbsp;&bull;&nbsp; <span class="text-amber-700 font-bold">${totalTies} Random Tie-Breaker(s) Active</span>` : ''}
+      `;
+
+      if (airportsToRender.length === 0) {
+        container.innerHTML = `
+          <div class="max-w-xl mx-auto bg-white rounded-lg border border-slate-200 p-8 text-center text-slate-500">
+            <p class="font-bold text-slate-700 mb-1">No employees match the current filters.</p>
+            <p class="text-xs">Select at least one Airport and Position above.</p>
+          </div>
+        `;
+        return;
+      }
+
+      const todayStr = new Date().toLocaleDateString('en-US', {
+        year: 'numeric',
+        month: 'short',
+        day: '2-digit'
+      });
+
+      const isShiftBid = state.bidType === 'shift';
+      const totalCols = isShiftBid ? 8 : 7;
+
+      container.innerHTML = airportsToRender.map(airportCode => {
+        const { airportStaff, groups } = airportGroupsMap.get(airportCode);
+
+        const tbodySections = groups.map((group, gIdx) => {
+          const pageBreakClass = (!state.compactGroups && gIdx > 0) ? 'page-break-group' : '';
+
+          const rowsHtml = group.employees.map((emp, idx) => {
+            const rank = idx + 1;
+            const cat = getBargainingCategory(emp.position);
+            const sdDisplay = cat === 'NON-BUE' ? (emp.sd || '-') : 'N/A (BUE)';
+            const sdClass = cat === 'NON-BUE' ? 'font-semibold text-slate-900' : 'text-slate-400 italic';
+            const randClass = emp.usedRandomTieBreaker ? 'tie-highlight' : 'text-slate-600';
+
+            return `
+              <tr class="data-row">
+                <td class="mono font-bold text-center w-10 nowrap-cell">${rank}</td>
+                <td class="font-semibold">
+                  <div class="flex items-center justify-between gap-2">
+                    <span>${escapeHtml(emp.properName)}</span>
+                    ${emp.usedRandomTieBreaker ? '<span class="shrink-0 text-[9px] px-1.5 py-0.5 rounded bg-amber-500 text-white font-bold tracking-wider uppercase leading-none">TIE-BRK</span>' : ''}
+                  </div>
+                </td>
+                <td class="mono text-center font-bold w-14 nowrap-cell">${escapeHtml(emp.position)}</td>
+                <td class="mono text-center w-11 nowrap-cell">${escapeHtml(emp.status)}</td>
+                ${isShiftBid ? `<td class="mono text-center w-24 nowrap-cell ${sdClass}">${escapeHtml(sdDisplay)}</td>` : ''}
+                <td class="mono text-center w-24 font-medium nowrap-cell">${escapeHtml(emp.eod || '-')}</td>
+                <td class="mono text-center w-24 nowrap-cell">${escapeHtml(emp.scd || '-')}</td>
+                <td class="mono text-center w-20 nowrap-cell ${randClass}">
+                  ${emp.randomNum}
+                </td>
+              </tr>
+            `;
+          }).join('');
+
+          return `
+            <tr class="group-banner-row ${pageBreakClass}">
+              <td colspan="${totalCols}">
+                <div class="flex items-center justify-between flex-wrap gap-2">
+                  <span>${escapeHtml(airportCode)} - ${escapeHtml(group.title)} (${group.employees.length})</span>
+                  <span class="text-[10px] font-semibold text-slate-600 uppercase tracking-wide">${escapeHtml(group.ruleLabel)}</span>
+                </div>
+              </td>
+            </tr>
+            ${rowsHtml}
+          `;
+        }).join('');
+
+        return `
+          <div class="airport-sheet" data-airport-sheet="${escapeHtml(airportCode)}">
+            <table class="airport-master-table">
+              <thead>
+                <tr>
+                  <th colspan="${totalCols}" class="p-0 border-0 bg-white text-left font-normal">
+                    <div class="repeating-doc-banner flex items-end justify-between gap-3">
+                      <div class="min-w-0">
+                        <div class="custom-header-title">${escapeHtml(state.headerTitle || 'OFFICIAL SENIORITY LIST')}</div>
+                        <div class="text-xs font-semibold text-slate-600 mt-0.5">
+                          AIRPORT ENTITY: <span class="text-slate-900 font-extrabold">${escapeHtml(airportCode)}</span>
+                          &nbsp;|&nbsp; Bid Type: <span class="text-slate-900 font-bold">${isShiftBid ? 'SHIFT BID' : 'LEAVE BID'}</span>
+                          &nbsp;|&nbsp; Mode: ${state.groupingMode === 'bue_split' ? 'BUE & Non-BUE' : 'By Position'}
+                        </div>
+                      </div>
+                      <div class="text-right text-[11px] text-slate-500 leading-tight shrink-0 nowrap-cell pr-1">
+                        <div>Generated: <span class="font-semibold text-slate-700">${todayStr}</span></div>
+                        <div>Total Listed (${escapeHtml(airportCode)}): <span class="font-bold text-slate-800">${airportStaff.length}</span></div>
+                      </div>
+                    </div>
+                  </th>
+                </tr>
+                <tr class="col-header-row">
+                  <th class="text-center w-10">Rank</th>
+                  <th>Employee Name</th>
+                  <th class="text-center w-14">Pos</th>
+                  <th class="text-center w-11">FT/PT</th>
+                  ${isShiftBid ? `<th class="text-center w-24" title="Selection Date (Primary for Non-BUE STSO in Shift Bids)">SD (STSO)</th>` : ''}
+                  <th class="text-center w-24" title="Entry on Duty Date">EOD</th>
+                  <th class="text-center w-24" title="Service Computation Date">SCD</th>
+                  <th class="text-center w-20" title="6-Digit Unique Random Tie-Breaker">Random #</th>
+                </tr>
+              </thead>
+              <tbody>
+                ${tbodySections}
+              </tbody>
+            </table>
+          </div>
+        `;
+      }).join('');
+    }
+
+    function escapeHtml(str) {
+      return String(str ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+    }
+
+    // Export each Airport Entity as a full-page, multi-page vector Portrait PDF
+    async function exportSeparatePdfsByAirport() {
+      const filteredEmployees = getFilteredEmployees();
+      const airportsToExport = Array.from(state.selectedAirports).sort().filter(code =>
+        filteredEmployees.some(e => e.airport === code)
+      );
+
+      if (airportsToExport.length === 0) {
+        alert('Please load a roster and select at least one airport before exporting.');
+        return;
+      }
+
+      const JsPDF = (window.jspdf && window.jspdf.jsPDF) || window.jsPDF;
+      if (!JsPDF) {
+        alert('PDF library did not load. Please check your connection or use Print (Portrait) -> Save as PDF.');
+        return;
+      }
+
+      const statusEl = document.getElementById('pdfExportStatus');
+      const exportBtn = document.getElementById('exportPdfsBtn');
+      exportBtn.disabled = true;
+      exportBtn.classList.add('opacity-60', 'cursor-not-allowed');
+      statusEl.classList.remove('hidden');
+
+      const safeHeader = (state.headerTitle || 'Seniority_List')
+        .replace(/[^a-zA-Z0-9_-]+/g, '_')
+        .replace(/^_+|_+$/g, '') || 'Seniority_List';
+
+      const todayStr = new Date().toLocaleDateString('en-US', {
+        year: 'numeric',
+        month: 'short',
+        day: '2-digit'
+      });
+
+      const isShiftBid = state.bidType === 'shift';
+      const totalCols = isShiftBid ? 8 : 7;
+      const hdrFontPt = state.headerFontSize || 16;
+      const tblFontPt = state.tableFontSize || 9;
+
+      // Letter Portrait in points: 612pt x 792pt with 0.35in (25.2pt) margins
+      const marginX = 25.2;
+      const marginTopBase = 25.2;
+      const marginBottom = 25.2;
+
+      try {
+        for (let i = 0; i < airportsToExport.length; i++) {
+          const airportCode = airportsToExport[i];
+          statusEl.textContent = `Exporting PDF ${i + 1} of ${airportsToExport.length} (${airportCode})...`;
+
+          const airportStaff = filteredEmployees.filter(e => e.airport === airportCode);
+          const groups = buildAirportGroups(airportStaff);
+
+          const doc = new JsPDF({
+            orientation: 'portrait',
+            unit: 'pt',
+            format: 'letter'
+          });
+
+          const pageWidth = doc.internal.pageSize.getWidth();
+          const usableWidth = pageWidth - marginX * 2; // ~561.6pt
+
+          // Compute repeating banner height dynamically from custom header title & font size
+          const titleText = (state.headerTitle || 'OFFICIAL SENIORITY LIST').trim() || 'OFFICIAL SENIORITY LIST';
+          doc.setFont('helvetica', 'bold');
+          doc.setFontSize(hdrFontPt);
+          const maxTitleWidth = usableWidth - 160;
+          const titleLines = doc.splitTextToSize(titleText, maxTitleWidth);
+          const titleLineHeight = hdrFontPt * 1.15;
+          const titleBlockHeight = titleLines.length * titleLineHeight;
+          const bannerBottomY = marginTopBase + titleBlockHeight + 19;
+          const tableMarginTop = bannerBottomY + 8;
+
+          // Scale fixed column widths proportionally with table font size so dates never wrap or clip
+          const fScale = Math.max(0.9, tblFontPt / 9);
+          const wRank = Math.min(40, Math.round(32 * fScale));
+          const wPos = Math.min(48, Math.round(40 * fScale));
+          const wStatus = Math.min(44, Math.round(36 * fScale));
+          const wSd = isShiftBid ? Math.min(82, Math.round(68 * fScale)) : 0;
+          const wEod = Math.min(78, Math.round(66 * fScale));
+          const wScd = Math.min(78, Math.round(66 * fScale));
+          const wRand = Math.min(68, Math.round(58 * fScale));
+          const wName = usableWidth - (wRank + wPos + wStatus + wSd + wEod + wScd + wRand);
+
+          const headRow = isShiftBid
+            ? ['RANK', 'EMPLOYEE NAME', 'POS', 'FT/PT', 'SD (STSO)', 'EOD', 'SCD', 'RANDOM #']
+            : ['RANK', 'EMPLOYEE NAME', 'POS', 'FT/PT', 'EOD', 'SCD', 'RANDOM #'];
+
+          const columnStyles = isShiftBid
+            ? {
+                0: { cellWidth: wRank, halign: 'center', fontStyle: 'bold' },
+                1: { cellWidth: wName, halign: 'left', fontStyle: 'bold' },
+                2: { cellWidth: wPos, halign: 'center', fontStyle: 'bold' },
+                3: { cellWidth: wStatus, halign: 'center' },
+                4: { cellWidth: wSd, halign: 'center' },
+                5: { cellWidth: wEod, halign: 'center' },
+                6: { cellWidth: wScd, halign: 'center' },
+                7: { cellWidth: wRand, halign: 'center' }
+              }
+            : {
+                0: { cellWidth: wRank, halign: 'center', fontStyle: 'bold' },
+                1: { cellWidth: wName, halign: 'left', fontStyle: 'bold' },
+                2: { cellWidth: wPos, halign: 'center', fontStyle: 'bold' },
+                3: { cellWidth: wStatus, halign: 'center' },
+                4: { cellWidth: wEod, halign: 'center' },
+                5: { cellWidth: wScd, halign: 'center' },
+                6: { cellWidth: wRand, halign: 'center' }
+              };
+
+          const buildGroupRows = (group) => {
+            const rows = [];
+            const leftBannerText = `${airportCode} - ${group.title} (${group.employees.length})`;
+            const rightBannerText = group.ruleLabel.toUpperCase();
+
+            doc.setFont('helvetica', 'bold');
+            doc.setFontSize(tblFontPt);
+            const leftW = doc.getTextWidth(leftBannerText);
+            const ruleFontPt = Math.max(6.5, tblFontPt - 1.5);
+            doc.setFontSize(ruleFontPt);
+            const rightW = doc.getTextWidth(rightBannerText);
+            const fitsSingleLine = (leftW + rightW + 20) <= usableWidth;
+
+            rows.push([{
+              content: fitsSingleLine ? leftBannerText : `${leftBannerText}\n${rightBannerText}`,
+              colSpan: totalCols,
+              rawGroupMeta: fitsSingleLine ? { rightText: rightBannerText, ruleFontPt } : null,
+              styles: {
+                fillColor: [226, 232, 240],
+                textColor: [15, 23, 42],
+                lineColor: [148, 163, 184],
+                lineWidth: 0.75,
+                fontStyle: 'bold',
+                halign: 'left',
+                cellPadding: { top: 4.5, right: 6, bottom: 4.5, left: 6 }
+              }
+            }]);
+
+            group.employees.forEach((emp, idx) => {
+              const rank = idx + 1;
+              const cat = getBargainingCategory(emp.position);
+              const sdDisplay = cat === 'NON-BUE' ? (emp.sd || '-') : 'N/A (BUE)';
+              const rowBg = idx % 2 === 1 ? [248, 250, 252] : [255, 255, 255];
+
+              const nameCell = {
+                content: emp.properName,
+                hasTieBadge: Boolean(emp.usedRandomTieBreaker),
+                styles: {
+                  fillColor: rowBg,
+                  cellPadding: {
+                    top: 3.5,
+                    right: emp.usedRandomTieBreaker ? 44 : 5,
+                    bottom: 3.5,
+                    left: 5
+                  }
+                }
+              };
+
+              const randCell = {
+                content: String(emp.randomNum),
+                styles: emp.usedRandomTieBreaker
+                  ? {
+                      fillColor: [254, 243, 199],
+                      textColor: [146, 64, 14],
+                      fontStyle: 'bold'
+                    }
+                  : {
+                      fillColor: rowBg,
+                      textColor: [71, 85, 105]
+                    }
+              };
+
+              if (isShiftBid) {
+                const sdCell = {
+                  content: sdDisplay,
+                  styles: cat === 'NON-BUE'
+                    ? { fillColor: rowBg, textColor: [15, 23, 42], fontStyle: 'bold' }
+                    : { fillColor: rowBg, textColor: [148, 163, 184], fontStyle: 'italic' }
+                };
+
+                rows.push([
+                  { content: String(rank), styles: { fillColor: rowBg } },
+                  nameCell,
+                  { content: emp.position, styles: { fillColor: rowBg } },
+                  { content: emp.status, styles: { fillColor: rowBg } },
+                  sdCell,
+                  { content: emp.eod || '-', styles: { fillColor: rowBg } },
+                  { content: emp.scd || '-', styles: { fillColor: rowBg } },
+                  randCell
+                ]);
+              } else {
+                rows.push([
+                  { content: String(rank), styles: { fillColor: rowBg } },
+                  nameCell,
+                  { content: emp.position, styles: { fillColor: rowBg } },
+                  { content: emp.status, styles: { fillColor: rowBg } },
+                  { content: emp.eod || '-', styles: { fillColor: rowBg } },
+                  { content: emp.scd || '-', styles: { fillColor: rowBg } },
+                  randCell
+                ]);
+              }
+            });
+
+            return rows;
+          };
+
+          const sharedTableConfig = {
+            head: [headRow],
+            startY: tableMarginTop,
+            margin: {
+              top: tableMarginTop,
+              right: marginX,
+              bottom: marginBottom,
+              left: marginX
+            },
+            tableWidth: usableWidth,
+            showHead: 'everyPage',
+            rowPageBreak: 'avoid',
+            styles: {
+              font: 'helvetica',
+              fontSize: tblFontPt,
+              textColor: [15, 23, 42],
+              lineColor: [203, 213, 225],
+              lineWidth: 0.5,
+              cellPadding: { top: 3.5, right: 4, bottom: 3.5, left: 4 },
+              valign: 'middle'
+            },
+            headStyles: {
+              fillColor: [30, 41, 59],
+              textColor: [255, 255, 255],
+              lineColor: [30, 41, 59],
+              lineWidth: 0.5,
+              fontStyle: 'bold',
+              halign: 'center',
+              cellPadding: { top: 4.5, right: 4, bottom: 4.5, left: 4 }
+            },
+            columnStyles,
+            didParseCell: (data) => {
+              if (data.section === 'head' && data.column.index === 1) {
+                data.cell.styles.halign = 'left';
+              }
+            },
+            didDrawCell: (data) => {
+              // Right-align seniority rule text inside group banner rows
+              if (data.section === 'body' && data.cell.raw && data.cell.raw.rawGroupMeta) {
+                const { rightText, ruleFontPt } = data.cell.raw.rawGroupMeta;
+                doc.setFont('helvetica', 'bold');
+                doc.setFontSize(ruleFontPt);
+                doc.setTextColor(71, 85, 105);
+                const textY = data.cell.y + data.cell.height / 2 + ruleFontPt * 0.32;
+                doc.text(rightText, data.cell.x + data.cell.width - 6, textY, { align: 'right' });
+              }
+
+              // Draw TIE-BRK amber badge inside Employee Name cell
+              if (data.section === 'body' && data.column.index === 1 && data.cell.raw && data.cell.raw.hasTieBadge) {
+                const badgeW = 34;
+                const badgeH = 10;
+                const badgeX = data.cell.x + data.cell.width - badgeW - 4;
+                const badgeY = data.cell.y + (data.cell.height - badgeH) / 2;
+                doc.setFillColor(245, 158, 11);
+                doc.roundedRect(badgeX, badgeY, badgeW, badgeH, 2, 2, 'F');
+                doc.setFont('helvetica', 'bold');
+                doc.setFontSize(6.2);
+                doc.setTextColor(255, 255, 255);
+                doc.text('TIE-BRK', badgeX + badgeW / 2, badgeY + badgeH / 2 + 2.1, { align: 'center' });
+              }
+            }
+          };
+
+          if (state.compactGroups) {
+            const combinedBody = [];
+            groups.forEach(g => {
+              combinedBody.push(...buildGroupRows(g));
+            });
+            doc.autoTable({
+              ...sharedTableConfig,
+              body: combinedBody
+            });
+          } else {
+            groups.forEach((g, gIdx) => {
+              if (gIdx > 0) {
+                doc.addPage('letter', 'portrait');
+              }
+              doc.autoTable({
+                ...sharedTableConfig,
+                body: buildGroupRows(g)
+              });
+            });
+          }
+
+          // Stamp repeating airport banner + Page X of Y on every page of this airport's PDF
+          const totalPages = doc.internal.getNumberOfPages();
+          const bidStr = isShiftBid ? 'SHIFT BID' : 'LEAVE BID';
+          const modeStr = state.groupingMode === 'bue_split' ? 'BUE & Non-BUE' : 'By Position';
+
+          for (let p = 1; p <= totalPages; p++) {
+            doc.setPage(p);
+
+            // Custom Header Title
+            doc.setFont('helvetica', 'bold');
+            doc.setFontSize(hdrFontPt);
+            doc.setTextColor(15, 23, 42);
+            titleLines.forEach((line, lIdx) => {
+              const lineY = marginTopBase + (lIdx + 1) * titleLineHeight - (titleLineHeight - hdrFontPt * 0.82);
+              doc.text(line, marginX, lineY);
+            });
+
+            // Subtitle Row
+            const subtitleY = marginTopBase + titleBlockHeight + 11;
+            doc.setFont('helvetica', 'bold');
+            doc.setFontSize(8.5);
+            doc.setTextColor(71, 85, 105);
+            doc.text(
+              `AIRPORT ENTITY: ${airportCode}   |   Bid Type: ${bidStr}   |   Mode: ${modeStr}`,
+              marginX,
+              subtitleY
+            );
+
+            // Right-Side Metadata + Page Counter
+            const rightX = pageWidth - marginX;
+            doc.setFont('helvetica', 'normal');
+            doc.setFontSize(8);
+            doc.setTextColor(100, 116, 139);
+            doc.text(`Generated: ${todayStr}  |  Page ${p} of ${totalPages}`, rightX, bannerBottomY - 16, { align: 'right' });
+
+            doc.setFont('helvetica', 'bold');
+            doc.setTextColor(30, 41, 59);
+            doc.text(`Total Listed (${airportCode}): ${airportStaff.length}`, rightX, bannerBottomY - 6, { align: 'right' });
+
+            // Bottom Divider Line
+            doc.setDrawColor(15, 23, 42);
+            doc.setLineWidth(1.5);
+            doc.line(marginX, bannerBottomY, rightX, bannerBottomY);
+          }
+
+          doc.save(`${safeHeader}_${airportCode}.pdf`);
+          await new Promise(r => setTimeout(r, 250));
+        }
+
+        statusEl.textContent = `Exported ${airportsToExport.length} Portrait PDF file(s) successfully!`;
+        setTimeout(() => statusEl.classList.add('hidden'), 5000);
+      } catch (err) {
+        console.error(err);
+        statusEl.textContent = 'PDF Export encountered an error. You can also use Print (Portrait) -> Save as PDF.';
+      } finally {
+        exportBtn.disabled = false;
+        exportBtn.classList.remove('opacity-60', 'cursor-not-allowed');
+      }
+    }
+
+    // Shared File Upload Handler
+    function handleFileUpload(file) {
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = (evt) => {
+        const data = new Uint8Array(evt.target.result);
+        const workbook = XLSX.read(data, { type: 'array', raw: false });
+        const firstSheet = workbook.Sheets[workbook.SheetNames[0]];
+        const rows = XLSX.utils.sheet_to_json(firstSheet, { defval: '' });
+        ingestRosterObjects(rows);
+      };
+      reader.readAsArrayBuffer(file);
+    }
+
+    // Wire UI Event Listeners
+    function initEventListeners() {
+      // Header Title
+      const headerInput = document.getElementById('headerTitleInput');
+      headerInput.addEventListener('input', (e) => {
+        state.headerTitle = e.target.value;
+        renderSenioritySheets();
+      });
+
+      // Header Font Size
+      const headerSlider = document.getElementById('headerFontSizeSlider');
+      const headerLabel = document.getElementById('headerFontSizeLabel');
+      headerSlider.addEventListener('input', (e) => {
+        state.headerFontSize = parseFloat(e.target.value);
+        headerLabel.textContent = `${state.headerFontSize}pt`;
+        document.documentElement.style.setProperty('--header-font-size', `${state.headerFontSize}pt`);
+      });
+
+      // Table Font Size
+      const tableSlider = document.getElementById('tableFontSizeSlider');
+      const tableLabel = document.getElementById('tableFontSizeLabel');
+      tableSlider.addEventListener('input', (e) => {
+        state.tableFontSize = parseFloat(e.target.value);
+        tableLabel.textContent = `${state.tableFontSize}pt`;
+        document.documentElement.style.setProperty('--table-font-size', `${state.tableFontSize}pt`);
+      });
+
+      // Bid Type Toggle (Shift Bid vs Leave Bid)
+      const bidBtns = document.querySelectorAll('.bid-btn');
+      bidBtns.forEach(btn => {
+        btn.addEventListener('click', () => {
+          state.bidType = btn.getAttribute('data-bid');
+          bidBtns.forEach(b => {
+            if (b.getAttribute('data-bid') === state.bidType) {
+              b.className = 'bid-btn py-1.5 px-2 rounded-md text-xs font-bold bg-white text-blue-700 shadow-sm transition';
+            } else {
+              b.className = 'bid-btn py-1.5 px-2 rounded-md text-xs font-bold text-slate-600 hover:text-slate-900 transition';
+            }
+          });
+          renderSenioritySheets();
+        });
+      });
+
+      // Grouping Mode Toggle (BUE & Non-BUE vs Individual Positions)
+      const modeBtns = document.querySelectorAll('.mode-btn');
+      modeBtns.forEach(btn => {
+        btn.addEventListener('click', () => {
+          state.groupingMode = btn.getAttribute('data-mode');
+          modeBtns.forEach(b => {
+            if (b.getAttribute('data-mode') === state.groupingMode) {
+              b.className = 'mode-btn py-1.5 px-2 rounded-md text-xs font-bold bg-white text-blue-700 shadow-sm transition';
+            } else {
+              b.className = 'mode-btn py-1.5 px-2 rounded-md text-xs font-bold text-slate-600 hover:text-slate-900 transition';
+            }
+          });
+          renderSenioritySheets();
+        });
+      });
+
+      // Checkboxes
+      document.getElementById('activeOnlyCheckbox').addEventListener('change', (e) => {
+        state.activeOnly = e.target.checked;
+        renderFilterControls();
+        renderSenioritySheets();
+      });
+
+      document.getElementById('splitFtPtCheckbox').addEventListener('change', (e) => {
+        state.splitFtPt = e.target.checked;
+        renderSenioritySheets();
+      });
+
+      document.getElementById('compactGroupsCheckbox').addEventListener('change', (e) => {
+        state.compactGroups = e.target.checked;
+        renderSenioritySheets();
+      });
+
+      // Select All / Clear Airports
+      document.getElementById('selectAllAirportsBtn').addEventListener('click', () => {
+        const allAirports = Array.from(new Set(state.employees.map(e => e.airport)));
+        state.selectedAirports = new Set(allAirports);
+        renderFilterControls();
+        renderSenioritySheets();
+      });
+
+      document.getElementById('clearAirportsBtn').addEventListener('click', () => {
+        state.selectedAirports.clear();
+        renderFilterControls();
+        renderSenioritySheets();
+      });
+
+      // Re-draw Random Numbers
+      document.getElementById('rerollRandomBtn').addEventListener('click', () => {
+        redrawAllRandomNumbers();
+      });
+
+      // Clear Roster Data
+      document.getElementById('clearRosterBtn').addEventListener('click', () => {
+        state.employees = [];
+        state.selectedAirports.clear();
+        renderFilterControls();
+        renderSenioritySheets();
+      });
+
+      // Print Button
+      document.getElementById('printBtn').addEventListener('click', () => {
+        window.print();
+      });
+
+      // Export Separate PDFs Button
+      document.getElementById('exportPdfsBtn').addEventListener('click', () => {
+        exportSeparatePdfsByAirport();
+      });
+
+      // File Upload (.xlsx, .xls, .csv)
+      const fileInput = document.getElementById('fileUploadInput');
+      fileInput.addEventListener('change', (e) => {
+        handleFileUpload(e.target.files[0]);
+        fileInput.value = '';
+      });
+
+      // Paste Modal Controls
+      const modal = document.getElementById('pasteModal');
+      const textarea = document.getElementById('rawRosterTextarea');
+
+      document.getElementById('openPasteModalBtn').addEventListener('click', () => {
+        modal.classList.remove('hidden');
+        modal.classList.add('flex');
+        textarea.focus();
+      });
+
+      const closeModal = () => {
+        modal.classList.add('hidden');
+        modal.classList.remove('flex');
+      };
+
+      document.getElementById('closePasteModalBtn').addEventListener('click', closeModal);
+      document.getElementById('cancelPasteBtn').addEventListener('click', closeModal);
+
+      document.getElementById('applyPasteBtn').addEventListener('click', () => {
+        const text = textarea.value;
+        if (text && text.trim()) {
+          loadFromDelimitedText(text);
+          closeModal();
+        }
+      });
+    }
+
+    // Initialize App on DOM Ready (Empty State)
+    window.addEventListener('DOMContentLoaded', () => {
+      initEventListeners();
+      renderFilterControls();
+      renderSenioritySheets();
+    });
+  </script>
+</body>
+</html>
