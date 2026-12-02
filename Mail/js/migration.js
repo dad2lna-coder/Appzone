@@ -40,7 +40,22 @@ export async function renderMigration(container) {
   }
   const latest = status.latest_batch;
   const source = status.source_store || prefs.source_store || "";
-  const dest = status.dest_store || prefs.shared_store || source;
+  const dest = status.dest_store || prefs.shared_store || "";
+  let boxes = [];
+  let boxError = "";
+  try {
+    const listed = await apiJson("/api/v1/outlook/mailboxes");
+    if (listed.ok === false) boxError = listed.error || "Outlook did not list mailboxes.";
+    boxes = (listed.mailboxes || []).map((row) => row.name).filter(Boolean);
+  } catch (err) {
+    boxError = err.message;
+  }
+  const sourcePick = boxes.find((name) => name === source) || boxes[0] || source;
+  const destKey = String(dest || "").split("@")[0].toLowerCase().replace(/[^a-z0-9]/g, "");
+  const destPick = boxes.find((name) => name === dest)
+    || boxes.find((name) => name.toLowerCase().replace(/[^a-z0-9]/g, "") === destKey)
+    || "";
+  const opts = (selected) => boxes.map((name) => `<option value="${esc(name)}"${name === selected ? " selected" : ""}>${esc(name)}</option>`).join("");
 
   container.innerHTML = `
     <div class="card" style="margin-bottom:16px;">
@@ -49,14 +64,14 @@ export async function renderMigration(container) {
         <span class="badge ${status.live ? "badge--success" : "badge--warning"}">${status.live ? "Live" : "Demo"}</span>
       </div>
       <p class="kpi-meta">Create the folder in the destination mailbox, then move mail out of the source Inbox. This does not use the classified-mail batch. Up to 25 messages move each time.</p>
-      <p id="mig-notice" class="kpi-meta"></p>
+      <p id="mig-notice" class="kpi-meta">${esc(boxError || (boxes.length ? "Choose the shared mailbox from the Outlook folder list." : "Outlook returned no mailboxes. Open Classic Outlook, then refresh."))}</p>
       <div class="field" style="margin-top:12px;">
         <label for="mig-source">Source mailbox</label>
-        <input id="mig-source" type="text" value="${esc(source)}" />
+        <select id="mig-source">${opts(sourcePick)}</select>
       </div>
       <div class="field">
         <label for="mig-dest">Destination mailbox</label>
-        <input id="mig-dest" type="text" value="${esc(dest)}" />
+        <select id="mig-dest">${opts(destPick)}</select>
       </div>
       <div class="field">
         <label for="mig-folder">Folder to create under that mailbox's Inbox</label>

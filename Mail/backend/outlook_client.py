@@ -796,46 +796,38 @@ _MAILBOX_PS = r"""
 function Open-MailboxInbox([string]$name) {
     $wanted = $name.Trim()
     if (-not $wanted) { throw "Type the mailbox name or address." }
-    $alias = $wanted
-    if ($wanted -match "@") { $alias = $wanted.Split("@")[0] }
 
-    function Use-StoreInbox($store) {
-        foreach ($child in $store.GetRootFolder().Folders) {
+    function Norm([string]$value) { return ($value.ToLower() -replace '[^a-z0-9]', '') }
+    function Use-RootInbox($root) {
+        foreach ($child in $root.Folders) {
             if ([string]$child.Name -eq "Inbox") { return $child }
+            foreach ($grand in $child.Folders) {
+                if ([string]$grand.Name -eq "Inbox") { return $grand }
+            }
         }
-        return $store.GetRootFolder()
+        throw "Outlook has '$($root.Name)' open, but that mailbox has no Inbox MailOps can use."
     }
 
-    $names = New-Object System.Collections.ArrayList
-    foreach ($st in $ns.Stores) {
-        $dn = [string]$st.DisplayName
-        if ($dn) { [void]$names.Add($dn) }
-        $hit = ($dn -eq $wanted) -or ($dn -eq $alias) -or ($dn -like "*$alias*")
-        if (-not $hit) { continue }
-        return Use-StoreInbox $st
+    $want = Norm $wanted
+    $alias = $want
+    if ($wanted -match "@") { $alias = Norm ($wanted.Split("@")[0]) }
+    $exact = $null
+    $loose = $null
+    $seen = New-Object System.Collections.ArrayList
+    foreach ($root in $ns.Folders) {
+        $label = [string]$root.Name
+        if ($label) { [void]$seen.Add($label) }
+        $key = Norm $label
+        if ($key -eq $want -or ($alias -and $key -eq $alias)) { $exact = $root; break }
+        if ($alias.Length -ge 4 -and $key.Contains($alias) -and $null -eq $loose) { $loose = $root }
     }
-
-    if ($wanted -notmatch "@") {
-        $open = ($names -join ", ")
-        throw "No open Outlook mailbox is named '$wanted'. Open mailboxes: $open"
+    $chosen = $exact
+    if ($null -eq $chosen) { $chosen = $loose }
+    if ($null -eq $chosen) {
+        $open = ($seen -join " | ")
+        throw "That mailbox is not in Outlook's folder list. Open mailboxes: $open"
     }
-
-    try {
-        $recip = $ns.CreateRecipient($wanted)
-        if (-not $recip.Resolve()) { throw "Outlook cannot resolve '$wanted'." }
-        $smtp = $wanted
-        try {
-            $user = $recip.AddressEntry.GetExchangeUser()
-            if ($user -and $user.PrimarySmtpAddress) { $smtp = [string]$user.PrimarySmtpAddress }
-        } catch {}
-        $recip2 = $ns.CreateRecipient($smtp)
-        if (-not $recip2.Resolve()) { $recip2 = $recip }
-        $shared = $ns.GetSharedDefaultFolder($recip2, 6)
-        return Use-StoreInbox $shared.Store
-    } catch {
-        $open = ($names -join ", ")
-        throw "Outlook aborted opening '$wanted' (the shared-mailbox prompt cannot be answered from MailOps). Click that mailbox once in Outlook's folder list so it stays open, then type its folder-list name here instead of the address. Open now: $open. $($_.Exception.Message)"
-    }
+    return Use-RootInbox $chosen
 }
 function New-MailFolderUnder($parent, $parts) {
     $folder = $parent
@@ -958,10 +950,29 @@ def move_inbox_messages(source_mailbox: str, dest_mailbox: str, folder_name: str
     return res
 
 
+def list_open_mailboxes() -> dict[str, Any]:
+    """Names of the mailbox roots already open in this Outlook window."""
+    ps = r"""
+    $rows = New-Object System.Collections.ArrayList
+    foreach ($root in $ns.Folders) {
+        $name = [string]$root.Name
+        if (-not $name) { continue }
+        [void]$rows.Add(@{ name = $name })
+    }
+    Emit-MailOpsJson @{ ok = $true; mailboxes = @($rows) }
+"""
+    res = _run_ps_file(ps, {}, timeout=60)
+    if res.get("ok"):
+        res["mailboxes"] = _result_list(res.get("mailboxes"))
+    return res
+
+
 def handle_api_get(path: str) -> tuple[int, dict[str, Any]] | None:
     clean = path.split("?", 1)[0].rstrip("/")
     if clean == "/api/v1/outlook/status":
         return 200, get_status()
+    if clean == "/api/v1/outlook/mailboxes":
+        return 200, list_open_mailboxes()
     return None
 
 
