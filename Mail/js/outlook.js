@@ -258,7 +258,7 @@ export async function mountOutlookPanel(container) {
       statusEl.textContent = "Found " + folders.length + " folders in " + store + ". Create one, or check mail below and file it.";
       let html = '<table style="width:100%;border-collapse:collapse;font-size:12px;"><thead><tr><th style="text-align:left;padding:6px;border-bottom:1px solid #cbd5e1;">Folder Path</th><th style="text-align:right;padding:6px;border-bottom:1px solid #cbd5e1;">Items</th><th style="padding:6px;border-bottom:1px solid #cbd5e1;">Action</th></tr></thead><tbody>';
       for (const f of folders.slice(0, 80)) {
-        html += '<tr><td style="padding:5px;border-bottom:1px solid #e2e8f0;">' + esc(f.path || f.name) + '</td><td style="padding:5px;text-align:right;border-bottom:1px solid #e2e8f0;">' + fmt(f.item_count) + '</td><td style="padding:5px;text-align:center;border-bottom:1px solid #e2e8f0;"><button class="btn ol-prev-btn" data-eid="' + esc(f.entry_id) + '" style="font-size:11px;padding:2px 8px;">Preview (25)</button></td></tr>';
+        html += '<tr><td style="padding:5px;border-bottom:1px solid #e2e8f0;">' + esc(f.path || f.name) + '</td><td style="padding:5px;text-align:right;border-bottom:1px solid #e2e8f0;">' + fmt(f.item_count) + '</td><td style="padding:5px;text-align:center;border-bottom:1px solid #e2e8f0;"><button class="btn ol-prev-btn" data-eid="' + esc(f.entry_id) + '" style="font-size:11px;padding:2px 8px;">Preview</button></td></tr>';
       }
       html += '</tbody></table>';
       foldersBox.innerHTML = html;
@@ -268,7 +268,7 @@ export async function mountOutlookPanel(container) {
           try {
             const p = await apiJson("/api/v1/outlook/preview", {
               method: "POST",
-              body: JSON.stringify({ store_name: store, folder_entry_id: btn.dataset.eid, limit: 25 })
+              body: JSON.stringify({ store_name: store, folder_entry_id: btn.dataset.eid, limit: 100 })
             });
             if (p.ok === false || p.error) throw new Error(p.error || "Preview failed");
             const items = p.items || (p.data && p.data.items) || [];
