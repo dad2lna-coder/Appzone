@@ -1,0 +1,818 @@
+Yes, D01 is Sunday. This complete version supports both XLSX and CSV output downloads.
+
+Save as xlsx_schedule_converter.html and open it in Edge or Chrome.
+
+HTML
+ Copy
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Shift Bid XLSX Converter</title>
+
+  <!-- Requires internet access to load SheetJS -->
+  <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+
+  <style>
+    :root {
+      --blue: #003e70;
+      --blue-dark: #002b4f;
+      --gray: #526777;
+      --border: #c7d2dc;
+      --background: #f4f7f9;
+      --success: #1e6b3a;
+      --error: #a61b1b;
+    }
+
+    * { box-sizing: border-box; }
+
+    body {
+      margin: 0;
+      font-family: Arial, Helvetica, sans-serif;
+      color: #172b3a;
+      background: var(--background);
+    }
+
+    header {
+      background: var(--blue);
+      color: #fff;
+      padding: 22px 32px;
+    }
+
+    header h1 {
+      margin: 0 0 6px;
+      font-size: 24px;
+    }
+
+    header p {
+      margin: 0;
+      font-size: 14px;
+    }
+
+    main {
+      max-width: 1450px;
+      margin: 24px auto;
+      padding: 0 24px 40px;
+    }
+
+    .card {
+      background: #fff;
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 22px;
+      margin-bottom: 20px;
+    }
+
+    h2 {
+      color: var(--blue);
+      font-size: 19px;
+      margin: 0 0 16px;
+    }
+
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+      gap: 16px;
+    }
+
+    label {
+      display: block;
+      font-size: 13px;
+      font-weight: bold;
+      margin-bottom: 6px;
+    }
+
+    input, select {
+      width: 100%;
+      padding: 9px;
+      border: 1px solid #8796a3;
+      border-radius: 4px;
+      font-size: 14px;
+    }
+
+    input[type="file"] {
+      padding: 7px;
+      background: #fff;
+    }
+
+    button {
+      padding: 10px 16px;
+      border: 0;
+      border-radius: 4px;
+      background: var(--blue);
+      color: #fff;
+      font-size: 14px;
+      font-weight: bold;
+      cursor: pointer;
+      margin-right: 8px;
+      margin-top: 16px;
+    }
+
+    button:hover { background: var(--blue-dark); }
+
+    button:disabled {
+      background: #8d9aa4;
+      cursor: not-allowed;
+    }
+
+    .secondary { background: var(--gray); }
+    .secondary:hover { background: #3e4f5b; }
+
+    .note {
+      background: #eaf3fb;
+      border-left: 4px solid var(--blue);
+      padding: 12px;
+      font-size: 13px;
+      line-height: 1.45;
+      margin-top: 16px;
+    }
+
+    #status {
+      display: none;
+      margin-top: 14px;
+      padding: 10px;
+      border-radius: 4px;
+    }
+
+    #status.success {
+      display: block;
+      background: #e4f4e9;
+      color: var(--success);
+      border: 1px solid #9bc9a8;
+    }
+
+    #status.error {
+      display: block;
+      background: #fdeaea;
+      color: var(--error);
+      border: 1px solid #e3a4a4;
+    }
+
+    .table-wrap {
+      overflow-x: auto;
+      max-height: 530px;
+      border: 1px solid var(--border);
+    }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 12px;
+      white-space: nowrap;
+    }
+
+    th {
+      position: sticky;
+      top: 0;
+      z-index: 1;
+      color: #fff;
+      background: var(--blue);
+    }
+
+    th, td {
+      border: 1px solid var(--border);
+      padding: 7px 8px;
+      text-align: left;
+    }
+
+    tbody tr:nth-child(even) {
+      background: #f6f9fb;
+    }
+
+    .hidden { display: none; }
+  </style>
+</head>
+
+<body>
+  <header>
+    <h1>Shift Bid XLSX Converter</h1>
+    <p>Convert seven-day schedule lines into a 14-day shift-bid import format.</p>
+  </header>
+
+  <main>
+    <section class="card">
+      <h2>1. Upload Source File</h2>
+
+      <div class="grid">
+        <div>
+          <label for="sourceFile">Source XLSX or CSV File</label>
+          <input type="file" id="sourceFile" accept=".xlsx,.xls,.csv" />
+        </div>
+
+        <div>
+          <label for="sheetName">Worksheet</label>
+          <select id="sheetName" disabled>
+            <option value="">Upload a file first</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="note">
+        <strong>Expected source columns:</strong>
+        Line, Start, End, Position, Emp, Sex, Function, RDOs, Paid, Sun, Mon,
+        Tue, Wed, Thu, Fri, and Sat.
+        <br><br>
+        <strong>Day mapping:</strong>
+        D01 = Sunday, D02 = Monday, D03 = Tuesday, D04 = Wednesday,
+        D05 = Thursday, D06 = Friday, D07 = Saturday. D08 through D14 repeat
+        the same Sunday-through-Saturday schedule.
+      </div>
+    </section>
+
+    <section class="card">
+      <h2>2. Output Configuration</h2>
+
+      <div class="grid">
+        <div>
+          <label for="airportCode">Airport Code</label>
+          <input id="airportCode" value="GGG" />
+        </div>
+
+        <div>
+          <label for="eventId">Shift Bid Event ID</label>
+          <input id="eventId" value="GGG CY27" />
+        </div>
+
+        <div>
+          <label for="scheduleStart">Schedule Start Date</label>
+          <input id="scheduleStart" value="1/10/2027" />
+        </div>
+
+        <div>
+          <label for="scheduleEnd">Schedule End Date</label>
+          <input id="scheduleEnd" value="1/8/2028" />
+        </div>
+
+        <div>
+          <label for="locationWorkgroup">Location/Workgroup</label>
+          <input id="locationWorkgroup" value="" />
+        </div>
+
+        <div>
+          <label for="privateComments">Private Bid Line Comments</label>
+          <input id="privateComments" value="" />
+        </div>
+
+        <div>
+          <label for="publicComments">Public Bid Line Comments</label>
+          <input id="publicComments" value="Pool B" />
+        </div>
+
+        <div>
+          <label for="workShiftType">Scheduled-Day Shift Type</label>
+          <input id="workShiftType" value="Airport" />
+        </div>
+      </div>
+
+      <button id="convertButton" disabled>Convert and Preview</button>
+      <button id="downloadXlsxButton" class="secondary" disabled>
+        Download XLSX
+      </button>
+      <button id="downloadCsvButton" class="secondary" disabled>
+        Download CSV
+      </button>
+
+      <div id="status"></div>
+    </section>
+
+    <section id="previewSection" class="card hidden">
+      <h2>3. Output Preview</h2>
+      <p id="rowCount"></p>
+
+      <div class="table-wrap">
+        <table id="previewTable"></table>
+      </div>
+    </section>
+  </main>
+
+  <script>
+    let sourceWorkbook = null;
+    let outputRows = [];
+
+    const targetHeaders = [
+      "Airport Code",
+      "Shift Bid Event ID",
+      "Schedule Start Date",
+      "Schedule End Date",
+      "Bid Line ID",
+      "Location/Workgroup",
+      "Patdown Req",
+      "Title",
+      "Certification",
+      "Schedule Type",
+      "Shift Time",
+      "Private Bid Line Comments",
+      "Public Bid Line Comments",
+      "D01 Shift Time",
+      "D02 Shift Time",
+      "D03 Shift Time",
+      "D04 Shift Time",
+      "D05 Shift Time",
+      "D06 Shift Time",
+      "D07 Shift Time",
+      "D08 Shift Time",
+      "D09 Shift Time",
+      "D10 Shift Time",
+      "D11 Shift Time",
+      "D12 Shift Time",
+      "D13 Shift Time",
+      "D14 Shift Time",
+      "D01 Shift Type",
+      "D02 Shift Type",
+      "D03 Shift Type",
+      "D04 Shift Type",
+      "D05 Shift Type",
+      "D06 Shift Type",
+      "D07 Shift Type",
+      "D08 Shift Type",
+      "D09 Shift Type",
+      "D10 Shift Type",
+      "D11 Shift Type",
+      "D12 Shift Type",
+      "D13 Shift Type",
+      "D14 Shift Type",
+      "RDOs",
+      "Hours/Day",
+      "Hours/PP",
+      "Days/Week"
+    ];
+
+    // D01-D07 map to Sunday-Saturday.
+    const dayColumns = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+
+    const dayAbbreviations = {
+      Sun: "SU",
+      Mon: "MO",
+      Tue: "TU",
+      Wed: "WE",
+      Thu: "TH",
+      Fri: "FR",
+      Sat: "SA"
+    };
+
+    function showStatus(message, type) {
+      const status = document.getElementById("status");
+      status.className = type;
+      status.textContent = message;
+    }
+
+    function clearStatus() {
+      const status = document.getElementById("status");
+      status.className = "";
+      status.textContent = "";
+    }
+
+    function normalizeHeader(header) {
+      return String(header || "")
+        .trim()
+        .toLowerCase()
+        .replace(/[^a-z0-9]/g, "");
+    }
+
+    function getValue(row, requestedColumn) {
+      const requested = normalizeHeader(requestedColumn);
+
+      const matchingKey = Object.keys(row).find(key => {
+        return normalizeHeader(key) === requested;
+      });
+
+      return matchingKey ? row[matchingKey] : "";
+    }
+
+    function normalizeTime(value) {
+      if (value === null || value === undefined) return "";
+
+      const text = String(value).trim();
+
+      if (!text) return "";
+      if (/^rdo$/i.test(text)) return "RDO";
+
+      // Supports values such as 04:30, 0430, 4:30 AM, and 04:30 PM.
+      const match = text.match(/^(\d{1,2}):?(\d{2})(?:\s*(AM|PM))?$/i);
+
+      if (match) {
+        let hour = Number(match[1]);
+        const minute = match[2];
+        const amPm = match[3] ? match[3].toUpperCase() : "";
+
+        if (amPm === "PM" && hour < 12) hour += 12;
+        if (amPm === "AM" && hour === 12) hour = 0;
+
+        return String(hour).padStart(2, "0") + minute;
+      }
+
+      return text.replace(":", "");
+    }
+
+    function createShiftTime(start, end) {
+      const startTime = normalizeTime(start);
+      const endTime = normalizeTime(end);
+
+      if (!startTime || !endTime) return "";
+
+      return `${startTime}-${endTime}`;
+    }
+
+    function formatSex(value) {
+      const sex = String(value || "").trim().toUpperCase();
+
+      if (sex === "F" || sex === "FEMALE") return "Female";
+      if (sex === "M" || sex === "MALE") return "Male";
+
+      return String(value || "").trim();
+    }
+
+    function sourceDayIsRDO(value) {
+      const text = String(value || "").trim();
+
+      return !text || /^rdo$/i.test(text);
+    }
+
+    function calculateHoursPerDay(paidValue, start, end) {
+      const paid = Number(paidValue);
+
+      // If Paid is in the source file, use it.
+      if (!Number.isNaN(paid) && paid > 0) return paid;
+
+      // Otherwise, calculate total elapsed shift length.
+      const startTime = normalizeTime(start);
+      const endTime = normalizeTime(end);
+
+      if (!/^\d{4}$/.test(startTime) || !/^\d{4}$/.test(endTime)) {
+        return "";
+      }
+
+      const startMinutes =
+        Number(startTime.substring(0, 2)) * 60 +
+        Number(startTime.substring(2, 4));
+
+      let endMinutes =
+        Number(endTime.substring(0, 2)) * 60 +
+        Number(endTime.substring(2, 4));
+
+      // Supports overnight schedules.
+      if (endMinutes < startMinutes) {
+        endMinutes += 24 * 60;
+      }
+
+      return (endMinutes - startMinutes) / 60;
+    }
+
+    function getTargetRDOs(sourceRow) {
+      return dayColumns
+        .filter(day => sourceDayIsRDO(getValue(sourceRow, day)))
+        .map(day => dayAbbreviations[day])
+        .join("/");
+    }
+
+    function validateSourceColumns(sourceRows) {
+      if (!sourceRows.length) {
+        throw new Error("The selected worksheet does not contain any data rows.");
+      }
+
+      const availableHeaders = Object.keys(sourceRows[0]).map(normalizeHeader);
+
+      const requiredColumns = [
+        "Line",
+        "Start",
+        "End",
+        "Position",
+        "Emp",
+        "Sex",
+        "Function",
+        "Sun",
+        "Mon",
+        "Tue",
+        "Wed",
+        "Thu",
+        "Fri",
+        "Sat"
+      ];
+
+      const missingColumns = requiredColumns.filter(column => {
+        return !availableHeaders.includes(normalizeHeader(column));
+      });
+
+      if (missingColumns.length) {
+        throw new Error(
+          "The source worksheet is missing required column(s): " +
+          missingColumns.join(", ")
+        );
+      }
+    }
+
+    function convertRows(sourceRows) {
+      validateSourceColumns(sourceRows);
+
+      const airportCode = document.getElementById("airportCode").value.trim();
+      const eventId = document.getElementById("eventId").value.trim();
+      const scheduleStart = document.getElementById("scheduleStart").value.trim();
+      const scheduleEnd = document.getElementById("scheduleEnd").value.trim();
+      const locationWorkgroup =
+        document.getElementById("locationWorkgroup").value.trim();
+      const privateComments =
+        document.getElementById("privateComments").value.trim();
+      const publicComments =
+        document.getElementById("publicComments").value.trim();
+      const workShiftType =
+        document.getElementById("workShiftType").value.trim();
+
+      return sourceRows.map(sourceRow => {
+        const start = getValue(sourceRow, "Start");
+        const end = getValue(sourceRow, "End");
+        const shiftTime = createShiftTime(start, end);
+
+        // D01-D07 = Sun-Sat.
+        const weekOne = dayColumns.map(day => {
+          return sourceDayIsRDO(getValue(sourceRow, day))
+            ? "RDO"
+            : shiftTime;
+        });
+
+        // D08-D14 repeat the same Sun-Sat pattern.
+        const fourteenDaySchedule = [...weekOne, ...weekOne];
+
+        const fourteenDayShiftTypes = fourteenDaySchedule.map(dayShift => {
+          return dayShift === "RDO" ? "" : workShiftType;
+        });
+
+        const daysPerWeek = weekOne.filter(dayShift => {
+          return dayShift !== "RDO";
+        }).length;
+
+        const hoursPerDay = calculateHoursPerDay(
+          getValue(sourceRow, "Paid"),
+          start,
+          end
+        );
+
+        const hoursPerPayPeriod =
+          typeof hoursPerDay === "number"
+            ? hoursPerDay * daysPerWeek * 2
+            : "";
+
+        return {
+          "Airport Code": airportCode,
+          "Shift Bid Event ID": eventId,
+          "Schedule Start Date": scheduleStart,
+          "Schedule End Date": scheduleEnd,
+          "Bid Line ID": getValue(sourceRow, "Line"),
+          "Location/Workgroup": locationWorkgroup,
+          "Patdown Req": formatSex(getValue(sourceRow, "Sex")),
+          "Title": getValue(sourceRow, "Position"),
+          "Certification": getValue(sourceRow, "Function"),
+          "Schedule Type": getValue(sourceRow, "Emp"),
+          "Shift Time": shiftTime,
+          "Private Bid Line Comments": privateComments,
+          "Public Bid Line Comments": publicComments,
+
+          "D01 Shift Time": fourteenDaySchedule[0],
+          "D02 Shift Time": fourteenDaySchedule[1],
+          "D03 Shift Time": fourteenDaySchedule[2],
+          "D04 Shift Time": fourteenDaySchedule[3],
+          "D05 Shift Time": fourteenDaySchedule[4],
+          "D06 Shift Time": fourteenDaySchedule[5],
+          "D07 Shift Time": fourteenDaySchedule[6],
+          "D08 Shift Time": fourteenDaySchedule[7],
+          "D09 Shift Time": fourteenDaySchedule[8],
+          "D10 Shift Time": fourteenDaySchedule[9],
+          "D11 Shift Time": fourteenDaySchedule[10],
+          "D12 Shift Time": fourteenDaySchedule[11],
+          "D13 Shift Time": fourteenDaySchedule[12],
+          "D14 Shift Time": fourteenDaySchedule[13],
+
+          "D01 Shift Type": fourteenDayShiftTypes[0],
+          "D02 Shift Type": fourteenDayShiftTypes[1],
+          "D03 Shift Type": fourteenDayShiftTypes[2],
+          "D04 Shift Type": fourteenDayShiftTypes[3],
+          "D05 Shift Type": fourteenDayShiftTypes[4],
+          "D06 Shift Type": fourteenDayShiftTypes[5],
+          "D07 Shift Type": fourteenDayShiftTypes[6],
+          "D08 Shift Type": fourteenDayShiftTypes[7],
+          "D09 Shift Type": fourteenDayShiftTypes[8],
+          "D10 Shift Type": fourteenDayShiftTypes[9],
+          "D11 Shift Type": fourteenDayShiftTypes[10],
+          "D12 Shift Type": fourteenDayShiftTypes[11],
+          "D13 Shift Type": fourteenDayShiftTypes[12],
+          "D14 Shift Type": fourteenDayShiftTypes[13],
+
+          "RDOs": getTargetRDOs(sourceRow),
+          "Hours/Day": hoursPerDay,
+          "Hours/PP": hoursPerPayPeriod,
+          "Days/Week": daysPerWeek
+        };
+      });
+    }
+
+    function renderPreview(rows) {
+      const table = document.getElementById("previewTable");
+      table.innerHTML = "";
+
+      const thead = document.createElement("thead");
+      const headerRow = document.createElement("tr");
+
+      targetHeaders.forEach(header => {
+        const th = document.createElement("th");
+        th.textContent = header;
+        headerRow.appendChild(th);
+      });
+
+      thead.appendChild(headerRow);
+      table.appendChild(thead);
+
+      const tbody = document.createElement("tbody");
+
+      rows.forEach(row => {
+        const tr = document.createElement("tr");
+
+        targetHeaders.forEach(header => {
+          const td = document.createElement("td");
+          td.textContent = row[header] ?? "";
+          tr.appendChild(td);
+        });
+
+        tbody.appendChild(tr);
+      });
+
+      table.appendChild(tbody);
+
+      document.getElementById("rowCount").textContent =
+        `${rows.length} bid line(s) converted. Review the preview before downloading.`;
+
+      document.getElementById("previewSection").classList.remove("hidden");
+    }
+
+    function getSafeFileNameBase() {
+      const airport =
+        document.getElementById("airportCode").value.trim() || "Airport";
+
+      const eventId =
+        document.getElementById("eventId").value.trim() || "Shift_Bid";
+
+      const safeEventId = eventId.replace(/[<>:"/\\|?*]/g, "_");
+
+      return `${airport}_${safeEventId}_Converted_Bid_Lines`;
+    }
+
+    function setDownloadButtons(enabled) {
+      document.getElementById("downloadXlsxButton").disabled = !enabled;
+      document.getElementById("downloadCsvButton").disabled = !enabled;
+    }
+
+    document.getElementById("sourceFile").addEventListener("change", event => {
+      clearStatus();
+      setDownloadButtons(false);
+      outputRows = [];
+
+      const file = event.target.files[0];
+
+      if (!file) return;
+
+      const reader = new FileReader();
+
+      reader.onload = loadEvent => {
+        try {
+          sourceWorkbook = XLSX.read(loadEvent.target.result, {
+            type: "array"
+          });
+
+          const sheetSelect = document.getElementById("sheetName");
+          sheetSelect.innerHTML = "";
+
+          sourceWorkbook.SheetNames.forEach(sheetName => {
+            const option = document.createElement("option");
+            option.value = sheetName;
+            option.textContent = sheetName;
+            sheetSelect.appendChild(option);
+          });
+
+          sheetSelect.disabled = false;
+          document.getElementById("convertButton").disabled = false;
+
+          showStatus(
+            `Loaded ${file.name}. Select a worksheet if needed, then select Convert and Preview.`,
+            "success"
+          );
+        } catch (error) {
+          showStatus(
+            `Unable to read the selected file: ${error.message}`,
+            "error"
+          );
+        }
+      };
+
+      reader.readAsArrayBuffer(file);
+    });
+
+    document.getElementById("convertButton").addEventListener("click", () => {
+      try {
+        if (!sourceWorkbook) {
+          throw new Error("Please upload a source XLSX or CSV file first.");
+        }
+
+        const selectedSheetName = document.getElementById("sheetName").value;
+        const worksheet = sourceWorkbook.Sheets[selectedSheetName];
+
+        const sourceRows = XLSX.utils.sheet_to_json(worksheet, {
+          defval: "",
+          raw: false
+        });
+
+        outputRows = convertRows(sourceRows);
+
+        renderPreview(outputRows);
+        setDownloadButtons(true);
+
+        showStatus(
+          `Conversion complete. ${outputRows.length} bid line(s) are ready for download.`,
+          "success"
+        );
+      } catch (error) {
+        setDownloadButtons(false);
+        showStatus(error.message, "error");
+      }
+    });
+
+    document.getElementById("downloadXlsxButton").addEventListener("click", () => {
+      if (!outputRows.length) {
+        showStatus("Convert the source file before downloading.", "error");
+        return;
+      }
+
+      const worksheet = XLSX.utils.json_to_sheet(outputRows, {
+        header: targetHeaders
+      });
+
+      worksheet["!cols"] = targetHeaders.map(header => {
+        return {
+          wch: Math.min(Math.max(header.length + 2, 14), 32)
+        };
+      });
+
+      const workbook = XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(workbook, worksheet, "Bid Lines");
+
+      XLSX.writeFile(
+        workbook,
+        `${getSafeFileNameBase()}.xlsx`
+      );
+
+      showStatus("The converted XLSX file has been downloaded.", "success");
+    });
+
+    document.getElementById("downloadCsvButton").addEventListener("click", () => {
+      if (!outputRows.length) {
+        showStatus("Convert the source file before downloading.", "error");
+        return;
+      }
+
+      // Use targetHeaders to preserve the required output-column order.
+      const csvRows = [
+        targetHeaders,
+        ...outputRows.map(row => {
+          return targetHeaders.map(header => row[header] ?? "");
+        })
+      ];
+
+      // Add a UTF-8 BOM so Excel displays text correctly when opening the CSV.
+      const csvText =
+        "\uFEFF" +
+        csvRows
+          .map(row => {
+            return row
+              .map(value => {
+                const text = String(value);
+
+                // Escape commas, quotation marks, and line breaks for CSV.
+                if (/[",\r\n]/.test(text)) {
+                  return `"${text.replace(/"/g, '""')}"`;
+                }
+
+                return text;
+              })
+              .join(",");
+          })
+          .join("\r\n");
+
+      const blob = new Blob([csvText], {
+        type: "text/csv;charset=utf-8;"
+      });
+
+      const url = URL.createObjectURL(blob);
+      const downloadLink = document.createElement("a");
+
+      downloadLink.href = url;
+      downloadLink.download = `${getSafeFileNameBase()}.csv`;
+
+      document.body.appendChild(downloadLink);
+      downloadLink.click();
+      document.body.removeChild(downloadLink);
+
+      URL.revokeObjectURL(url);
+
+      showStatus("The converted CSV file has been downloaded.", "success");
+    });
+  </script>
+</body>
+</html>
