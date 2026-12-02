@@ -48,17 +48,25 @@ export async function renderMigration(container) {
         <h2 class="card-title">Migration Center</h2>
         <span class="badge ${status.live ? "badge--success" : "badge--warning"}">${status.live ? "Live" : "Demo"}</span>
       </div>
-      <p class="kpi-meta">Phase 10 files classified mail into Outlook folders. Phase 11 checks the moved items. Phase 12 is this batch, the dry-run, and the manifest. Up to 25 messages move per run.</p>
+      <p class="kpi-meta">Create the folder in the destination mailbox, then move mail out of the source Inbox. This does not use the classified-mail batch. Up to 25 messages move each time.</p>
       <p id="mig-notice" class="kpi-meta"></p>
       <div class="field" style="margin-top:12px;">
         <label for="mig-source">Source mailbox</label>
         <input id="mig-source" type="text" value="${esc(source)}" />
       </div>
       <div class="field">
-        <label for="mig-dest">Destination mailbox (blank uses the source)</label>
+        <label for="mig-dest">Destination mailbox</label>
         <input id="mig-dest" type="text" value="${esc(dest)}" />
       </div>
-      <p class="kpi-meta">Ready ${status.ready}. Missing an EntryID ${status.missing_entry_id}. Missing a folder ${status.missing_folder}.</p>
+      <div class="field">
+        <label for="mig-folder">Folder to create under that mailbox's Inbox</label>
+        <input id="mig-folder" type="text" placeholder="Vendors" maxlength="120" />
+      </div>
+      <div class="toolbar-actions" style="display:flex;flex-wrap:wrap;gap:8px;">
+        <button id="mig-create" class="btn btn--primary" type="button">Create folder</button>
+        <button id="mig-move" class="btn btn--primary" type="button">Move 25 from source Inbox</button>
+      </div>
+      <p class="kpi-meta" style="margin-top:12px;">Classified batch: ready ${status.ready}. That count stays at 0 until a scan stores an EntryID. The buttons above do not need it.</p>
       <div class="toolbar-actions" style="display:flex;flex-wrap:wrap;gap:8px;">
         <button id="mig-build" class="btn btn--primary" type="button">Build batch</button>
         <button id="mig-dry" class="btn" type="button" ${latest ? "" : "disabled"}>Dry run</button>
@@ -81,6 +89,54 @@ export async function renderMigration(container) {
       dest_store: container.querySelector("#mig-dest").value.trim(),
     };
   }
+
+  function mailboxBody() {
+    return {
+      source_mailbox: container.querySelector("#mig-source").value.trim(),
+      dest_mailbox: container.querySelector("#mig-dest").value.trim(),
+      mailbox: container.querySelector("#mig-dest").value.trim(),
+      folder_name: container.querySelector("#mig-folder").value.trim(),
+    };
+  }
+
+  container.querySelector("#mig-create").addEventListener("click", async () => {
+    const body = mailboxBody();
+    if (!body.mailbox || !body.folder_name) {
+      show("Type the destination mailbox and a folder name.");
+      return;
+    }
+    show("Creating the folder in Outlook...");
+    try {
+      const data = await apiJson("/api/v1/outlook/mailbox/folder", {
+        method: "POST",
+        body: JSON.stringify({ mailbox: body.mailbox, folder_name: body.folder_name }),
+      });
+      if (data.ok === false) throw new Error(data.error || "Outlook did not create the folder.");
+      show("Created in Outlook: " + (data.folder_path || body.folder_name) + ". Expand Inbox in that mailbox.");
+    } catch (err) {
+      show(err.message);
+    }
+  });
+
+  container.querySelector("#mig-move").addEventListener("click", async () => {
+    const body = mailboxBody();
+    if (!body.source_mailbox || !body.dest_mailbox || !body.folder_name) {
+      show("Type the source mailbox, the destination mailbox, and the folder name.");
+      return;
+    }
+    if (!window.confirm("Move up to 25 messages from the Inbox of " + body.source_mailbox + " into " + body.folder_name + " in " + body.dest_mailbox + "?")) return;
+    show("Moving mail in Outlook...");
+    try {
+      const data = await apiJson("/api/v1/outlook/mailbox/move", {
+        method: "POST",
+        body: JSON.stringify(body),
+      });
+      if (data.ok === false) throw new Error(data.error || "Outlook did not move the mail.");
+      show("Moved " + (data.moved || 0) + " of " + (data.found || 0) + " into " + (data.folder_path || body.folder_name) + ". Failed " + (data.failed || 0) + ".");
+    } catch (err) {
+      show(err.message);
+    }
+  });
 
   function show(text) {
     noticeEl.textContent = text;

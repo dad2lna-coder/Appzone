@@ -816,6 +816,152 @@ def verify_saved_items(store_name: str, checks: list[dict[str, Any]]) -> dict[st
     return res
 
 
+_MAILBOX_PS = r"""
+function Open-MailboxInbox([string]$name) {
+    $wanted = $name.Trim()
+    if (-not $wanted) { throw "Type the mailbox name or address." }
+    foreach ($st in $ns.Stores) {
+        $dn = [string]$st.DisplayName
+        $smtp = ""
+        try { $smtp = [string]$st.PropertyAccessor.GetProperty("http://schemas.microsoft.com/mapi/proptag/0x39FE001F") } catch {}
+        if (-not $smtp) {
+            try { $smtp = [string]$st.PropertyAccessor.GetProperty("http://schemas.microsoft.com/mapi/proptag/0x39FE001E") } catch {}
+        }
+        if ($dn -ne $wanted -and $smtp -ne $wanted) { continue }
+        try { return $st.GetDefaultFolder(6) } catch {}
+        foreach ($child in $st.GetRootFolder().Folders) {
+            if ([string]$child.Name -eq "Inbox") { return $child }
+        }
+        return $st.GetRootFolder()
+    }
+    $recip = $ns.CreateRecipient($wanted)
+    if (-not $recip.Resolve()) {
+        throw "Outlook cannot find '$wanted'. Open that mailbox in Outlook first. The name has to match the folder list or the mailbox address."
+    }
+    try {
+        return $ns.GetSharedDefaultFolder($recip, 6)
+    } catch {
+        throw "Outlook found '$wanted' but will not open its Inbox. Add the shared mailbox in Outlook (File, Account Settings, Change, More Settings, Advanced), restart Outlook, and try again. $($_.Exception.Message)"
+    }
+}
+function New-MailFolderUnder($parent, $parts) {
+    $folder = $parent
+    foreach ($part in @($parts)) {
+        $partName = [string]$part
+        if (-not $partName) { continue }
+        $found = $null
+        foreach ($child in $folder.Folders) {
+            if ([string]$child.Name -eq $partName) { $found = $child; break }
+        }
+        if ($null -eq $found) { $found = $folder.Folders.Add($partName) }
+        $folder = $found
+    }
+    return $folder
+}
+"""
+
+
+def create_in_mailbox(mailbox: str, folder_name: str) -> dict[str, Any]:
+    """Create a mail folder under a mailbox Inbox, including a shared mailbox opened by address."""
+    if not str(mailbox or "").strip():
+        return {"ok": False, "error": "Type the destination mailbox."}
+    try:
+        parts = _folder_parts(folder_name, "")
+    except ValueError as exc:
+        return {"ok": False, "error": str(exc)}
+    ps = _MAILBOX_PS + r"""
+    $inbox = Open-MailboxInbox ([string]$Params.mailbox)
+    $created = New-MailFolderUnder $inbox $Params.parts
+    $livePath = ""
+    try { $livePath = [string]$created.FolderPath } catch {}
+    if (-not $livePath) { throw "Outlook did not keep the new folder." }
+    Emit-MailOpsJson @{
+        ok = $true
+        folder_name = [string]$created.Name
+        folder_path = $livePath
+        mailbox = [string]$Params.mailbox
+    }
+"""
+    res = _run_ps_file(ps, {"mailbox": mailbox.strip(), "parts": parts}, timeout=90)
+    if res.get("ok"):
+        _log_action(f"create mailbox={mailbox} path={res.get('folder_path')}")
+    else:
+        _log_action(f"create mailbox failed mailbox={mailbox} error={res.get('error')}")
+    return res
+
+
+def move_inbox_messages(source_mailbox: str, dest_mailbox: str, folder_name: str, limit: int = 25) -> dict[str, Any]:
+    """Move up to 25 messages from the source Inbox into a folder under the destination Inbox."""
+    if not str(source_mailbox or "").strip():
+        return {"ok": False, "error": "Type the source mailbox."}
+    dest_mailbox = str(dest_mailbox or source_mailbox).strip()
+    try:
+        parts = _folder_parts(folder_name, "")
+    except ValueError as exc:
+        return {"ok": False, "error": str(exc)}
+    try:
+        limit = max(1, min(int(limit or 25), 25))
+    except (TypeError, ValueError):
+        limit = 25
+    ps = _MAILBOX_PS + r"""
+    $source = Open-MailboxInbox ([string]$Params.source_mailbox)
+    $destInbox = Open-MailboxInbox ([string]$Params.dest_mailbox)
+    $dest = New-MailFolderUnder $destInbox $Params.parts
+    $sourceStoreId = ""
+    try { $sourceStoreId = [string]$source.Store.StoreID } catch {}
+    $ids = New-Object System.Collections.ArrayList
+    foreach ($item in $source.Items) {
+        if ($ids.Count -ge [int]$Params.limit) { break }
+        try {
+            if ([int]$item.Class -ne 43) { continue }
+            [void]$ids.Add([string]$item.EntryID)
+        } catch {}
+    }
+    $moved = 0
+    $failed = 0
+    $subjects = New-Object System.Collections.ArrayList
+    foreach ($id in $ids) {
+        try {
+            if ($sourceStoreId) { $item = $ns.GetItemFromID([string]$id, $sourceStoreId) }
+            else { $item = $ns.GetItemFromID([string]$id) }
+            $subject = ""
+            try { $subject = [string]$item.Subject } catch {}
+            $null = $item.Move($dest)
+            $moved++
+            if ($subjects.Count -lt 8) { [void]$subjects.Add($subject) }
+        } catch { $failed++ }
+    }
+    $livePath = ""
+    try { $livePath = [string]$dest.FolderPath } catch {}
+    Emit-MailOpsJson @{
+        ok = $true
+        moved = $moved
+        failed = $failed
+        found = $ids.Count
+        folder_path = $livePath
+        subjects = @($subjects)
+    }
+"""
+    res = _run_ps_file(
+        ps,
+        {
+            "source_mailbox": source_mailbox.strip(),
+            "dest_mailbox": dest_mailbox,
+            "parts": parts,
+            "limit": limit,
+        },
+        timeout=180,
+    )
+    if res.get("ok"):
+        res["subjects"] = res.get("subjects") if isinstance(res.get("subjects"), list) else []
+        _log_action(
+            f"move inbox source={source_mailbox} dest={dest_mailbox} path={res.get('folder_path')} moved={res.get('moved')}"
+        )
+    else:
+        _log_action(f"move inbox failed source={source_mailbox} dest={dest_mailbox} error={res.get('error')}")
+    return res
+
+
 def handle_api_get(path: str) -> tuple[int, dict[str, Any]] | None:
     clean = path.split("?", 1)[0].rstrip("/")
     if clean == "/api/v1/outlook/status":
@@ -853,5 +999,16 @@ def handle_api_post(path: str, payload: dict[str, Any]) -> tuple[int, dict[str, 
             str((payload or {}).get("store_name") or ""),
             str((payload or {}).get("destination_entry_id") or ""),
             list((payload or {}).get("entry_ids") or []),
+        )
+    if clean == "/api/v1/outlook/mailbox/folder":
+        body = payload or {}
+        return 200, create_in_mailbox(str(body.get("mailbox") or ""), str(body.get("folder_name") or ""))
+    if clean == "/api/v1/outlook/mailbox/move":
+        body = payload or {}
+        return 200, move_inbox_messages(
+            str(body.get("source_mailbox") or ""),
+            str(body.get("dest_mailbox") or ""),
+            str(body.get("folder_name") or ""),
+            int(body.get("limit") or 25),
         )
     return None
