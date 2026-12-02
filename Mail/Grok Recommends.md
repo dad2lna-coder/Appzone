@@ -17,6 +17,8 @@ You never need `css/`, `assets/`, `js/api.js`, `js/app.js`, `js/navigation.js`, 
 
 ## Closed — do not redo
 
+**Outlook filing** (`backend/outlook_client.py`, `js/outlook.js`). Settings → Outlook panel can create a mail folder and move checked messages into a folder. Endpoints: `POST /api/v1/outlook/folders/create` and `POST /api/v1/outlook/messages/move`. Do not remove them. Do not put `read_only_enforced` back on `mode` inside `graph_client.save_config`. Delete and send are still not implemented.
+
 **POST routing** (`backend/main.py`). `do_POST` reads the JSON body once and passes that dict through `_dispatch_plugin_post`: scanner, then Outlook client, then Outlook connector, then Graph. `/api/v1/outlook/probe` and `/api/v1/outlook/preview-table` reach the connector. `/api/v1/outlook/connect` stays on the client. `/api/v1/outlook/scanner/pause` stays on the scanner. `/api/v1/demo/reset` still falls through to `_handle_api_post`.
 
 **Settings config** (`backend/graph_client.py`). `demo_mode` follows `mode.operating_mode`. Saving `demo_mode: false` sets `operating_mode` to `live`; saving `true` sets it back to `demo`. `source_mailbox` / `shared_mailbox` also write `mailbox.source_mailbox_upn` and `mailbox.destination_shared_mailbox_upn`. Nested `server`, `database`, and `logging` are kept. `log_audit_event` inserts `event_time`, `actor`, `category`, `action`, `severity`, and `details_json`.

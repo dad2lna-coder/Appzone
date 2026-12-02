@@ -49,7 +49,7 @@ export async function renderSettings(container) {
             <p style="margin:0;opacity:0.8;">Configure delegated least-privilege access, Disconnected Demo Mode, and SQLite backups.</p>
           </div>
           <span style="padding:6px 12px;border-radius:999px;background:#e6f4ea;color:#137333;font-weight:600;font-size:12px;">
-            Read-Only Enforced
+            Outlook filing on
           </span>
         </div>
       </div>

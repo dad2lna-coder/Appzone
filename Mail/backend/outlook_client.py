@@ -1,8 +1,10 @@
 """
-MailOps Classic Outlook COM Connector (Milestone 1 - Read-Only).
-Supports Windows Embeddable Python 3.14 via a hardened PowerShell STA COM bridge
-using UTF-16LE -EncodedCommand, and uses pywin32 automatically if installed.
-Never falls back to Microsoft Graph. Never moves or modifies live items.
+MailOps Classic Outlook COM Connector.
+Supports Windows Embeddable Python 3.14 via a PowerShell STA COM bridge.
+Never falls back to Microsoft Graph.
+
+Filing actions (create a mail folder, move messages into a folder) are enabled.
+Delete, send, and permanent purge are not implemented.
 """
 
 from __future__ import annotations
@@ -10,8 +12,11 @@ from __future__ import annotations
 import base64
 import datetime
 import json
+import os
 import sqlite3
 import subprocess
+import tempfile
+import time
 from pathlib import Path
 from typing import Any
 
@@ -69,28 +74,24 @@ def _log_audit(action: str, details: str = "") -> None:
         return
     try:
         conn = sqlite3.connect(str(DB_PATH))
-        cols = [r[1] for r in conn.execute("PRAGMA table_info(audit_events)").fetchall()]
-        if cols:
-            now = datetime.datetime.now(datetime.timezone.utc).isoformat()
-            row: dict[str, Any] = {}
-            for col in cols:
-                cl = col.lower()
-                if cl in ("event_type", "action", "event_name"):
-                    row[col] = action
-                elif cl in ("details", "detail", "message", "description", "payload", "metadata_json"):
-                    row[col] = details
-                elif cl in ("actor", "user", "created_by"):
-                    row[col] = "outlook_com_operator"
-                elif cl in ("created_at", "timestamp", "occurred_at"):
-                    row[col] = now
-                elif cl in ("severity", "level"):
-                    row[col] = "info"
-            if row:
-                keys = ", ".join(row.keys())
-                q = ", ".join("?" for _ in row)
-                conn.execute(f"INSERT INTO audit_events ({keys}) VALUES ({q})", tuple(row.values()))
-                conn.commit()
-        conn.close()
+        try:
+            exists = conn.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='audit_events'"
+            ).fetchone()
+            if not exists:
+                return
+            now = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+            conn.execute(
+                """
+                INSERT INTO audit_events
+                    (event_time, actor, category, action, severity, details_json)
+                VALUES (?, ?, ?, ?, ?, ?)
+                """,
+                (now, "outlook_com_operator", "outlook", action, "info", details),
+            )
+            conn.commit()
+        finally:
+            conn.close()
     except Exception:
         pass
 
@@ -184,7 +185,8 @@ def get_status() -> dict[str, Any]:
         "ok": True,
         "driver": "pywin32" if HAS_PYWIN32 else "PowerShell STA COM (Portable Python 3.14)",
         "pywin32_installed": HAS_PYWIN32,
-        "read_only_enforced": True,
+        "read_only_enforced": False,
+        "file_actions": ["create_folder", "move_messages"],
         "connector_mode": cfg.get("connector_mode", "outlook_com"),
         "outlook_source_store": cfg.get("outlook_source_store", ""),
         "outlook_shared_store": cfg.get("outlook_shared_store", ""),
@@ -362,6 +364,242 @@ def preview_folder_metadata(store_name: str, folder_entry_id: str, limit: int = 
     )
 
 
+_BAD_FOLDER_CHARS = set('\\/:*?"<>|')
+
+
+def _clean_folder_name(name: str) -> str:
+    cleaned = " ".join(str(name or "").split())
+    if not cleaned or len(cleaned) > 120:
+        raise ValueError("Folder name is required and must be 120 characters or less.")
+    if any(ch in cleaned for ch in _BAD_FOLDER_CHARS):
+        raise ValueError('Folder name cannot include \\ / : * ? " < > |')
+    return cleaned
+
+
+def _parse_marked_json(stdout: str, stderr: str, returncode: int) -> dict[str, Any]:
+    out = stdout or ""
+    err = (stderr or "").strip()
+    s_idx = out.find(JSON_START)
+    e_idx = out.find(JSON_END)
+    if s_idx != -1 and e_idx != -1 and e_idx > s_idx:
+        payload_str = out[s_idx + len(JSON_START):e_idx].strip()
+        try:
+            parsed = json.loads(payload_str)
+            return parsed if isinstance(parsed, dict) else {"ok": False, "error": "Outlook bridge returned a non-object."}
+        except Exception as exc:
+            return {"ok": False, "error": f"Invalid JSON from Outlook bridge: {exc}", "raw": payload_str[:400]}
+    return {
+        "ok": False,
+        "error": f"PowerShell STA bridge returned no JSON marker (exit={returncode}).",
+        "stderr": err[:400],
+        "stdout": out.strip()[:400],
+    }
+
+
+def _run_ps_file(body_ps: str, params: dict[str, Any] | None = None, timeout: int = 120) -> dict[str, Any]:
+    """Run a COM script from a temp file so long EntryID lists do not hit the Windows command-line limit."""
+    tmp = Path(tempfile.gettempdir())
+    tag = f"mailops_file_{os.getpid()}_{int(time.time() * 1000)}"
+    ps_path = tmp / f"{tag}.ps1"
+    params_path = tmp / f"{tag}.json"
+    script = f"""
+param(
+    [Parameter(Mandatory=$true)]
+    [string]$ParamsFile
+)
+[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+$OutputEncoding = [System.Text.Encoding]::UTF8
+$ErrorActionPreference = "Stop"
+
+function Emit-MailOpsJson($obj) {{
+    $json = $obj | ConvertTo-Json -Depth 8 -Compress
+    Write-Output "{JSON_START}"
+    Write-Output $json
+    Write-Output "{JSON_END}"
+}}
+
+try {{
+    $ParamsJson = [System.IO.File]::ReadAllText($ParamsFile, [System.Text.Encoding]::UTF8)
+    $Params = $ParamsJson | ConvertFrom-Json
+    $outlook = $null
+    try {{ $outlook = [Runtime.InteropServices.Marshal]::GetActiveObject("Outlook.Application") }} catch {{
+        $outlook = New-Object -ComObject Outlook.Application
+    }}
+    $ns = $outlook.GetNamespace("MAPI")
+{body_ps}
+}} catch {{
+    $msg = $_.Exception.Message
+    if ($_.Exception.InnerException) {{ $msg = $msg + " | " + $_.Exception.InnerException.Message }}
+    Emit-MailOpsJson @{{
+        ok = $false
+        error = $msg
+        hint = "Ensure Classic Outlook desktop is open under the same Windows user and elevation level as MailOps."
+    }}
+}}
+"""
+    try:
+        ps_path.write_text(script, encoding="utf-8")
+        params_path.write_text(json.dumps(params or {}), encoding="utf-8")
+        proc = subprocess.run(
+            [
+                "powershell.exe",
+                "-NoProfile",
+                "-NonInteractive",
+                "-ExecutionPolicy", "Bypass",
+                "-STA",
+                "-File", str(ps_path),
+                "-ParamsFile", str(params_path),
+            ],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=timeout,
+        )
+    except subprocess.TimeoutExpired:
+        return {"ok": False, "error": f"Outlook COM call timed out after {timeout}s. Check if Outlook is showing a prompt."}
+    except Exception as exc:
+        return {"ok": False, "error": f"Failed to launch PowerShell STA bridge: {exc}"}
+    finally:
+        for path in (ps_path, params_path):
+            try:
+                path.unlink(missing_ok=True)
+            except Exception:
+                pass
+    return _parse_marked_json(proc.stdout, proc.stderr, proc.returncode)
+
+
+def _find_store_ps() -> str:
+    return r"""
+    $targetName = [string]$Params.store_name
+    $targetStore = $null
+    foreach ($st in $ns.Stores) {
+        if ([string]$st.DisplayName -eq $targetName) { $targetStore = $st; break }
+    }
+    if ($null -eq $targetStore) {
+        Emit-MailOpsJson @{ ok = $false; error = "Store not found: $targetName" }
+        return
+    }
+    $storeId = [string]$targetStore.StoreID
+"""
+
+
+def create_mail_folder(store_name: str, folder_name: str, parent_entry_id: str = "") -> dict[str, Any]:
+    """Create a mail folder in Classic Outlook. Does not delete or send anything."""
+    if not str(store_name or "").strip():
+        return {"ok": False, "error": "Select an Outlook store first."}
+    try:
+        folder_name = _clean_folder_name(folder_name)
+    except ValueError as exc:
+        return {"ok": False, "error": str(exc)}
+    ps = _find_store_ps() + r"""
+    $folderName = [string]$Params.folder_name
+    $parentId = [string]$Params.parent_entry_id
+    if ($parentId) {
+        $parent = $ns.GetFolderFromID($parentId, $storeId)
+    } else {
+        $parent = $targetStore.GetRootFolder()
+    }
+    $created = $parent.Folders.Add($folderName)
+    Emit-MailOpsJson @{
+        ok = $true
+        action = "create_folder"
+        store_name = $targetName
+        folder_name = [string]$created.Name
+        entry_id = [string]$created.EntryID
+        parent_entry_id = $parentId
+    }
+"""
+    res = _run_ps_file(
+        ps,
+        {
+            "store_name": store_name.strip(),
+            "folder_name": folder_name,
+            "parent_entry_id": str(parent_entry_id or "").strip(),
+        },
+        timeout=60,
+    )
+    if res.get("ok"):
+        _log_audit(
+            "outlook_folder_created",
+            f"store={store_name} name={folder_name} parent={parent_entry_id or 'root'}",
+        )
+    return res
+
+
+def move_messages(store_name: str, destination_entry_id: str, entry_ids: list[Any]) -> dict[str, Any]:
+    """Move existing mail items into a folder. This files them. It does not delete or send."""
+    if not str(store_name or "").strip():
+        return {"ok": False, "error": "Select an Outlook store first."}
+    destination_entry_id = str(destination_entry_id or "").strip()
+    if not destination_entry_id:
+        return {"ok": False, "error": "Choose the folder to file into."}
+    ids = []
+    seen: set[str] = set()
+    for raw in entry_ids or []:
+        eid = str(raw or "").strip()
+        if eid and eid not in seen:
+            seen.add(eid)
+            ids.append(eid)
+    if not ids:
+        return {"ok": False, "error": "Check at least one message to file."}
+    if len(ids) > 100:
+        return {"ok": False, "error": "File up to 100 messages at a time."}
+    ps = _find_store_ps() + r"""
+    $destId = [string]$Params.destination_entry_id
+    $dest = $ns.GetFolderFromID($destId, $storeId)
+    $moved = 0
+    $skipped = 0
+    $failures = New-Object System.Collections.ArrayList
+    foreach ($eid in @($Params.entry_ids)) {
+        $id = [string]$eid
+        if (-not $id) { continue }
+        try {
+            $item = $ns.GetItemFromID($id, $storeId)
+            $cls = ""
+            try { $cls = [string]$item.MessageClass } catch { $cls = "" }
+            if ($cls -and -not $cls.StartsWith("IPM.Note")) {
+                $skipped++
+                continue
+            }
+            [void]$item.Move($dest)
+            $moved++
+        } catch {
+            if ($failures.Count -lt 8) {
+                [void]$failures.Add(@{ entry_id = $id; error = $_.Exception.Message })
+            }
+        }
+    }
+    Emit-MailOpsJson @{
+        ok = $true
+        action = "move_messages"
+        store_name = $targetName
+        destination_name = [string]$dest.Name
+        destination_entry_id = $destId
+        requested = @($Params.entry_ids).Count
+        moved = $moved
+        skipped_non_mail = $skipped
+        failed = $failures.Count
+        failures = @($failures)
+    }
+"""
+    res = _run_ps_file(
+        ps,
+        {
+            "store_name": store_name.strip(),
+            "destination_entry_id": destination_entry_id,
+            "entry_ids": ids,
+        },
+        timeout=180,
+    )
+    if res.get("ok"):
+        _log_audit(
+            "outlook_messages_filed",
+            f"store={store_name} dest={res.get('destination_name')} moved={res.get('moved')} failed={res.get('failed')}",
+        )
+    return res
+
+
 def handle_api_get(path: str) -> tuple[int, dict[str, Any]] | None:
     clean = path.split("?", 1)[0].rstrip("/")
     if clean == "/api/v1/outlook/status":
@@ -385,5 +623,17 @@ def handle_api_post(path: str, payload: dict[str, Any]) -> tuple[int, dict[str, 
             str((payload or {}).get("store_name") or ""),
             str((payload or {}).get("folder_entry_id") or ""),
             int((payload or {}).get("limit") or 25),
+        )
+    if clean == "/api/v1/outlook/folders/create":
+        return 200, create_mail_folder(
+            str((payload or {}).get("store_name") or ""),
+            str((payload or {}).get("folder_name") or ""),
+            str((payload or {}).get("parent_entry_id") or ""),
+        )
+    if clean == "/api/v1/outlook/messages/move":
+        return 200, move_messages(
+            str((payload or {}).get("store_name") or ""),
+            str((payload or {}).get("destination_entry_id") or ""),
+            list((payload or {}).get("entry_ids") or []),
         )
     return None

@@ -11,7 +11,7 @@
   },
   "mode": {
     "operating_mode": "demo",
-    "read_only_enforced": true
+    "read_only_enforced": false
   },
   "database": {
     "path": "data/mailops.db"

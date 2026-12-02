@@ -56,11 +56,11 @@ async function updateHealthBadges() {
     healthBadge.textContent = `Backend Online • Python ${health.python_version}`;
 
     const modeText = health.operating_mode === "demo" ? "Demo Mode" : "Live Tenant";
-    const roText = health.read_only_enforced ? "Read-Only" : "Write Enabled";
+    const roText = health.read_only_enforced ? "Read-Only" : "Filing Enabled";
     modeBadge.className = health.operating_mode === "demo" ? "badge badge--warning" : "badge badge--success";
     modeBadge.textContent = `${modeText} • ${roText}`;
     sidebarMode.textContent = modeText;
-    sidebarRo.textContent = health.read_only_enforced ? "Read-Only Enforced" : "Write Authorized";
+    sidebarRo.textContent = health.read_only_enforced ? "Read-Only Enforced" : "Create folders and move mail";
   } catch {
     healthBadge.className = "badge badge--danger";
     healthBadge.textContent = "Backend Unreachable";
