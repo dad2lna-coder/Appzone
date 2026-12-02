@@ -1,1 +1,0 @@
-# Application: Alpha Notepad
