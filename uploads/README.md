@@ -1,1 +1,1 @@
-Drop a single .html app here and commit to main. A pull request named feat(apps): import <name> appears in about a minute. On iPhone, use Safari with Request Desktop Website, then Add file > Upload files.
+Drop a single .html app here and commit to main. A pull request named feat(apps): import <name> appears in about a minute. The pull request merges itself and the app appears on the hub about a minute later. On iPhone, use Safari with Request Desktop Website, then Add file > Upload files.
