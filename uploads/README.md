@@ -1,0 +1,1 @@
+Drop a single .html app here and commit to main. A pull request named feat(apps): import <name> appears in about a minute. On iPhone, use Safari with Request Desktop Website, then Add file > Upload files.
