@@ -1,0 +1,16 @@
+{
+  "id": "shift-bid-xlsx-converter",
+  "name": "Shift Bid XLSX Converter",
+  "description": "Imported from Shift Bid Line Fix.html",
+  "version": "0.1.0",
+  "status": "Draft",
+  "framework": "html",
+  "entry": "index.html",
+  "build": "static",
+  "created": "2026-12-02",
+  "categories": [
+    "Imported"
+  ],
+  "icon": "🧩",
+  "accent": "#3b82f6"
+}
