@@ -795,6 +795,28 @@ def verify_saved_items(store_name: str, checks: list[dict[str, Any]]) -> dict[st
 _MAILBOX_PS = r"""
 function Norm([string]$value) { return ($value.ToLower() -replace '[^a-z0-9]', '') }
 
+function Show-Folder($folder) {
+    if ($null -eq $folder) { return $null }
+    $before = ""
+    try { $before = [string]$folder.Store.StoreID } catch {}
+    $explorer = $null
+    try { $explorer = $outlook.ActiveExplorer() } catch {}
+    if ($null -eq $explorer) {
+        try { $folder.Display() } catch {}
+        try { $explorer = $outlook.ActiveExplorer() } catch {}
+    }
+    if ($null -eq $explorer) { return $folder }
+    try { $explorer.CurrentFolder = $folder } catch { return $folder }
+    Start-Sleep -Milliseconds 800
+    $current = $null
+    try { $current = $explorer.CurrentFolder } catch { return $folder }
+    $after = ""
+    try { $after = [string]$current.Store.StoreID } catch {}
+    if ($before -and $after -and $before -ne $after) { return $folder }
+    if ($null -eq $current) { return $folder }
+    return $current
+}
+
 function Bind-Folder($folder) {
     if ($null -eq $folder) { return $null }
     $eid = ""
@@ -857,11 +879,11 @@ function Open-MailboxInbox([string]$name) {
         }
     }
     if ($null -eq $inbox) { throw "Outlook opened '$wanted' but did not expose an Inbox." }
-    return Bind-Folder $inbox
+    return Show-Folder (Bind-Folder $inbox)
 }
 
 function New-MailFolderUnder($parent, $parts, [string]$expectName) {
-    $folder = Bind-Folder $parent
+    $folder = Show-Folder (Bind-Folder $parent)
     foreach ($part in @($parts)) {
         $partName = [string]$part
         if (-not $partName) { continue }
@@ -874,17 +896,23 @@ function New-MailFolderUnder($parent, $parts, [string]$expectName) {
             }
         }
         if ($null -eq $found) { $found = $folder.Folders.Add($partName) }
-        $folder = Bind-Folder $found
+        $folder = Show-Folder (Bind-Folder $found)
     }
     $path = ""
     $storeName = ""
+    $madeId = ""
     try { $path = [string]$folder.FolderPath } catch {}
     try { $storeName = [string]$folder.Store.DisplayName } catch {}
-    $expect = Norm $expectName
-    $got = Norm ($storeName + $path)
-    if ($expect -and $got -and -not $got.Contains($expect)) {
-        throw "Outlook put the folder in '$storeName' ($path) instead of '$expectName'."
+    try { $madeId = [string]$folder.Store.StoreID } catch {}
+    $defaultId = ""
+    $defaultName = ""
+    try { $defaultId = [string]$ns.DefaultStore.StoreID } catch {}
+    try { $defaultName = [string]$ns.DefaultStore.DisplayName } catch {}
+    $askedForDefault = (Norm $expectName) -eq (Norm $defaultName)
+    if (-not $askedForDefault -and $madeId -and $defaultId -and $madeId -eq $defaultId) {
+        throw "The folder was not created in '$expectName'. Outlook stayed on $defaultName."
     }
+    if (-not $path) { throw "Outlook did not keep the new folder in '$expectName'." }
     return $folder
 }
 """
