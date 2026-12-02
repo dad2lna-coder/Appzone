@@ -27,7 +27,11 @@ async function apiJson(url, options = {}) {
     ...options,
   });
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data.error || ("HTTP " + res.status));
+  if (!res.ok) {
+    const msg = data && data.error;
+    const text = typeof msg === "string" ? msg : (msg && msg.message) || ("HTTP " + res.status);
+    throw new Error(text);
+  }
   return data;
 }
 
@@ -81,7 +85,7 @@ export async function mountOutlookPanel(container) {
     '    </label>',
     '    <label style="display:flex;flex-direction:column;gap:4px;font-size:13px;flex:1 1 180px;">',
     '      <span><strong>Create inside</strong></span>',
-    '      <select id="ol-parent-folder"><option value="">Store root (next to Inbox)</option></select>',
+    '      <select id="ol-parent-folder"><option value="">Inbox</option></select>',
     '    </label>',
     '    <button id="ol-btn-create" class="btn btn-primary" type="button">Create folder</button>',
     '  </div>',
@@ -145,7 +149,7 @@ export async function mountOutlookPanel(container) {
     knownFolders = Array.isArray(folders) ? folders : [];
     const parentPref = parentSel.value;
     const destPref = destSel.value;
-    parentSel.innerHTML = '<option value="">Store root (next to Inbox)</option>';
+    parentSel.innerHTML = '<option value="">Inbox</option>';
     destSel.innerHTML = '<option value="">-- Choose folder --</option>';
     for (const f of knownFolders) {
       const id = String(f.entry_id || "");
@@ -305,17 +309,18 @@ export async function mountOutlookPanel(container) {
     if (!store) { statusEl.textContent = "Select a Source Mailbox Store first."; return; }
     if (!folderName) { statusEl.textContent = "Type a folder name."; return; }
     const parentId = parentSel.value;
-    const where = parentId ? folderLabel(parentId) : "the store root";
-    if (!window.confirm('Create folder "' + folderName + '" inside ' + where + '?')) return;
+    const where = parentId ? folderLabel(parentId) : "Inbox";
+    if (!window.confirm('Create folder "' + folderName + '" in the mailbox under ' + where + '?')) return;
     statusEl.textContent = "Creating folder in Outlook...";
     try {
       const res = await apiJson("/api/v1/outlook/folders/create", {
         method: "POST",
         body: JSON.stringify({ store_name: store, folder_name: folderName, parent_entry_id: parentId })
       });
-      if (res.ok === false || res.error) throw new Error(res.error || "Could not create the folder");
+      if (res.ok === false || res.error) throw new Error(typeof res.error === "string" ? res.error : "Could not create the folder");
       container.querySelector("#ol-new-folder-name").value = "";
-      statusEl.textContent = 'Created "' + (res.folder_name || folderName) + '". Reloading folders...';
+      const livePath = res.folder_path || where + "/" + folderName;
+      statusEl.textContent = (res.already_existed ? "That folder is already in Outlook: " : "Created in Outlook: ") + livePath;
       container.querySelector("#ol-btn-folders").click();
     } catch (e) {
       statusEl.textContent = "Create folder failed: " + e.message;

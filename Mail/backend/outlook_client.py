@@ -484,46 +484,102 @@ def _find_store_ps() -> str:
 """
 
 
-def create_mail_folder(store_name: str, folder_name: str, parent_entry_id: str = "") -> dict[str, Any]:
-    """Create a mail folder in Classic Outlook. Does not delete or send anything."""
+def _log_action(line: str) -> None:
+    try:
+        log_dir = DATA_DIR / "logs"
+        log_dir.mkdir(parents=True, exist_ok=True)
+        stamp = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        with (log_dir / "outlook_actions.log").open("a", encoding="utf-8") as handle:
+            handle.write(f"{stamp} {line}\n")
+    except Exception:
+        pass
+
+
+def _folder_parts(folder_name: str, folder_path: str) -> list[str]:
+    raw = str(folder_path or "").strip() or str(folder_name or "").strip()
+    parts: list[str] = []
+    for piece in raw.replace("\\", "/").split("/"):
+        if not piece.strip():
+            continue
+        parts.append(_clean_folder_name(piece))
+    if not parts:
+        raise ValueError("Folder name is required and must be 120 characters or less.")
+    if len(parts) > 8:
+        raise ValueError("Use at most 8 folder levels.")
+    return parts
+
+
+def create_mail_folder(
+    store_name: str,
+    folder_name: str = "",
+    parent_entry_id: str = "",
+    folder_path: str = "",
+) -> dict[str, Any]:
+    """Create a visible mail folder under Inbox, or under the chosen parent. Does not delete or send."""
     if not str(store_name or "").strip():
         return {"ok": False, "error": "Select an Outlook store first."}
     try:
-        folder_name = _clean_folder_name(folder_name)
+        parts = _folder_parts(folder_name, folder_path)
     except ValueError as exc:
         return {"ok": False, "error": str(exc)}
     ps = _find_store_ps() + r"""
-    $folderName = [string]$Params.folder_name
     $parentId = [string]$Params.parent_entry_id
     if ($parentId) {
         $parent = $ns.GetFolderFromID($parentId, $storeId)
     } else {
-        $parent = $targetStore.GetRootFolder()
+        try {
+            $parent = $targetStore.GetDefaultFolder(6)
+        } catch {
+            $parent = $targetStore.GetRootFolder()
+        }
     }
-    $created = $parent.Folders.Add($folderName)
+    $created = $null
+    $lastExisted = $false
+    foreach ($part in @($Params.parts)) {
+        $name = [string]$part
+        if (-not $name) { continue }
+        $found = $null
+        foreach ($child in $parent.Folders) {
+            if ([string]$child.Name -eq $name) { $found = $child; break }
+        }
+        if ($null -eq $found) {
+            $found = $parent.Folders.Add($name)
+            try {
+                $found.PropertyAccessor.SetProperty("http://schemas.microsoft.com/mapi/proptag/0x3613001E", "IPF.Note")
+            } catch {}
+            $lastExisted = $false
+        } else {
+            $lastExisted = $true
+        }
+        $parent = $found
+        $created = $found
+    }
+    if ($null -eq $created) { throw "Outlook did not return the new folder." }
+    $livePath = ""
+    try { $livePath = [string]$created.FolderPath } catch {}
+    if (-not $livePath) { throw "Outlook accepted the name but did not return a folder path." }
     Emit-MailOpsJson @{
         ok = $true
         action = "create_folder"
         store_name = $targetName
         folder_name = [string]$created.Name
         entry_id = [string]$created.EntryID
+        folder_path = $livePath
+        already_existed = [bool]$lastExisted
         parent_entry_id = $parentId
     }
 """
-    res = _run_ps_file(
-        ps,
-        {
-            "store_name": store_name.strip(),
-            "folder_name": folder_name,
-            "parent_entry_id": str(parent_entry_id or "").strip(),
-        },
-        timeout=60,
-    )
+    payload = {
+        "store_name": store_name.strip(),
+        "parts": parts,
+        "parent_entry_id": str(parent_entry_id or "").strip(),
+    }
+    res = _run_ps_com(ps, payload, timeout=60)
     if res.get("ok"):
-        _log_audit(
-            "outlook_folder_created",
-            f"store={store_name} name={folder_name} parent={parent_entry_id or 'root'}",
-        )
+        _log_action(f"create ok store={store_name} path={res.get('folder_path')} existed={res.get('already_existed')}")
+        _log_audit("outlook_folder_created", f"store={store_name} path={res.get('folder_path')}")
+    else:
+        _log_action(f"create failed store={store_name} parts={parts} error={res.get('error')} stderr={res.get('stderr')}")
     return res
 
 
@@ -625,10 +681,12 @@ def handle_api_post(path: str, payload: dict[str, Any]) -> tuple[int, dict[str, 
             int((payload or {}).get("limit") or 25),
         )
     if clean == "/api/v1/outlook/folders/create":
+        body = payload or {}
         return 200, create_mail_folder(
-            str((payload or {}).get("store_name") or ""),
-            str((payload or {}).get("folder_name") or ""),
-            str((payload or {}).get("parent_entry_id") or ""),
+            str(body.get("store_name") or ""),
+            str(body.get("folder_name") or ""),
+            str(body.get("parent_entry_id") or ""),
+            str(body.get("folder_path") or ""),
         )
     if clean == "/api/v1/outlook/messages/move":
         return 200, move_messages(

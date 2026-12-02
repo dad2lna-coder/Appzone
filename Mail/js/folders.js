@@ -260,7 +260,7 @@ export async function renderFolders(container) {
               <label for="input-subfolder">Create Nested Subfolder Inside "${esc(selectedFolder.display_name)}"</label>
               <input id="input-subfolder" type="text" placeholder="e.g., 2026 Q1, Escalations, Vendor Audits" required maxlength="120" />
             </div>
-            <button type="submit" class="btn btn--primary">Add Subfolder</button>
+            <button type="submit" class="btn btn--primary">Create in mailbox</button>
           </form>
         </div>
       </div>
@@ -346,8 +346,8 @@ export async function renderFolders(container) {
     <div class="card" style="margin-bottom:16px;">
       <div class="card-header" style="margin-bottom:0;flex-wrap:wrap;">
         <form id="form-create-root" class="inline-form" style="flex:1;min-width:260px;">
-          <input id="input-root-folder" type="text" placeholder="New top-level proposed folder name..." required maxlength="120" style="flex:1;max-width:340px;" />
-          <button type="submit" class="btn btn--primary">+ New Root Folder</button>
+          <input id="input-root-folder" type="text" placeholder="New folder under Inbox..." required maxlength="120" style="flex:1;max-width:340px;" />
+          <button type="submit" class="btn btn--primary">Create in mailbox</button>
         </form>
         <div class="toolbar-actions">
           <button id="btn-approve-all" class="btn" type="button" ${s.pending_proposals === 0 ? "disabled" : ""}>
@@ -388,8 +388,8 @@ export async function renderFolders(container) {
 
   async function runAction(fn, successMsg) {
     try {
-      await fn();
-      state.notice = { type: "success", text: successMsg };
+      const text = await fn();
+      state.notice = { type: "success", text: text || successMsg };
     } catch (err) {
       state.notice = { type: "error", text: err.message };
     }
@@ -419,6 +419,34 @@ export async function renderFolders(container) {
     renderFolders(container);
   });
 
+  async function createInMailbox(folderPath) {
+    let store = "";
+    try {
+      const prefs = JSON.parse(window.localStorage.getItem("mailops_outlook_prefs_v1") || "{}");
+      store = String(prefs.source_store || "");
+    } catch {
+      store = "";
+    }
+    if (!store) {
+      throw new Error("No Outlook mailbox is selected. Open Settings, connect, choose the source store, then create the folder again.");
+    }
+    const res = await fetch("/api/v1/outlook/folders/create", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ store_name: store, folder_path: folderPath }),
+    });
+    const data = await res.json().catch(() => ({}));
+    const err = data && data.error;
+    const message = typeof err === "string" ? err : (err && err.message) || "";
+    if (!res.ok || data.ok === false) {
+      throw new Error(message || ("Outlook returned HTTP " + res.status));
+    }
+    if (!data.folder_path) {
+      throw new Error("Outlook did not confirm the folder path.");
+    }
+    return data;
+  }
+
   container.querySelector("#form-create-root")?.addEventListener("submit", async (ev) => {
     ev.preventDefault();
     const name = container.querySelector("#input-root-folder").value.trim();
@@ -427,7 +455,9 @@ export async function renderFolders(container) {
       const created = await api.createFolder(name, null);
       state.selectedView = "folder";
       state.selectedFolderId = created.id;
-    }, `Created proposed root folder "${name}".`);
+      const live = await createInMailbox(name);
+      return (live.already_existed ? "Already in the mailbox: " : "Created in the mailbox: ") + live.folder_path;
+    }, "");
   });
 
   container.querySelector("#btn-approve-all")?.addEventListener("click", async () => {
@@ -481,7 +511,10 @@ export async function renderFolders(container) {
       await runAction(async () => {
         const created = await api.createFolder(subName, selectedFolder.id);
         state.selectedFolderId = created.id;
-      }, `Created nested subfolder "${subName}".`);
+        const livePath = `${selectedFolder.full_path}/${subName}`;
+        const live = await createInMailbox(livePath);
+        return (live.already_existed ? "Already in the mailbox: " : "Created in the mailbox: ") + live.folder_path;
+      }, "");
     });
 
     container.querySelector("#form-assign-cats")?.addEventListener("submit", async (ev) => {
