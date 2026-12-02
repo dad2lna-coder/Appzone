@@ -112,7 +112,7 @@ export async function renderMigration(container) {
         body: JSON.stringify({ mailbox: body.mailbox, folder_name: body.folder_name }),
       });
       if (data.ok === false) throw new Error(data.error || "Outlook did not create the folder.");
-      show("Created in Outlook: " + (data.folder_path || body.folder_name) + ". Expand Inbox in that mailbox.");
+      show("Created in " + (data.store_name || "Outlook") + ": " + (data.folder_path || body.folder_name));
     } catch (err) {
       show(err.message);
     }

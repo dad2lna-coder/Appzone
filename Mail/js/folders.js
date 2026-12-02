@@ -423,17 +423,17 @@ export async function renderFolders(container) {
     let store = "";
     try {
       const prefs = JSON.parse(window.localStorage.getItem("mailops_outlook_prefs_v1") || "{}");
-      store = String(prefs.source_store || "");
+      store = String(prefs.shared_store || prefs.source_store || "");
     } catch {
       store = "";
     }
     if (!store) {
       throw new Error("No Outlook mailbox is selected. Open Settings, connect, choose the source store, then create the folder again.");
     }
-    const res = await fetch("/api/v1/outlook/folders/create", {
+    const res = await fetch("/api/v1/outlook/mailbox/folder", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ store_name: store, folder_path: folderPath }),
+      body: JSON.stringify({ mailbox: store, folder_path: folderPath }),
     });
     const data = await res.json().catch(() => ({}));
     const err = data && data.error;

@@ -522,16 +522,14 @@ def create_mail_folder(
         parts = _folder_parts(folder_name, folder_path)
     except ValueError as exc:
         return {"ok": False, "error": str(exc)}
+    if not str(parent_entry_id or "").strip():
+        return create_in_mailbox(store_name, folder_name, folder_path)
     ps = _find_store_ps() + r"""
     $parentId = [string]$Params.parent_entry_id
     if ($parentId) {
         $parent = $ns.GetFolderFromID($parentId, $storeId)
     } else {
-        try {
-            $parent = $targetStore.GetDefaultFolder(6)
-        } catch {
-            $parent = $targetStore.GetRootFolder()
-        }
+        $parent = Open-MailboxInbox ([string]$Params.store_name)
     }
     $created = $null
     $lastExisted = $false
@@ -798,29 +796,46 @@ _MAILBOX_PS = r"""
 function Open-MailboxInbox([string]$name) {
     $wanted = $name.Trim()
     if (-not $wanted) { throw "Type the mailbox name or address." }
-    foreach ($st in $ns.Stores) {
-        $dn = [string]$st.DisplayName
-        $smtp = ""
-        try { $smtp = [string]$st.PropertyAccessor.GetProperty("http://schemas.microsoft.com/mapi/proptag/0x39FE001F") } catch {}
-        if (-not $smtp) {
-            try { $smtp = [string]$st.PropertyAccessor.GetProperty("http://schemas.microsoft.com/mapi/proptag/0x39FE001E") } catch {}
-        }
-        if ($dn -ne $wanted -and $smtp -ne $wanted) { continue }
-        try { return $st.GetDefaultFolder(6) } catch {}
-        foreach ($child in $st.GetRootFolder().Folders) {
+    $defaultStore = $ns.DefaultStore
+    $defaultId = [string]$defaultStore.StoreID
+    $defaultName = [string]$defaultStore.DisplayName
+
+    function Use-StoreInbox($store) {
+        foreach ($child in $store.GetRootFolder().Folders) {
             if ([string]$child.Name -eq "Inbox") { return $child }
         }
-        return $st.GetRootFolder()
+        return $store.GetRootFolder()
     }
-    $recip = $ns.CreateRecipient($wanted)
-    if (-not $recip.Resolve()) {
-        throw "Outlook cannot find '$wanted'. Open that mailbox in Outlook first. The name has to match the folder list or the mailbox address."
+
+    if ($wanted -match "@") {
+        $recip = $ns.CreateRecipient($wanted)
+        if (-not $recip.Resolve()) {
+            throw "Outlook cannot resolve '$wanted'. Use the mailbox address from the Global Address List."
+        }
+        $smtp = $wanted
+        try {
+            $user = $recip.AddressEntry.GetExchangeUser()
+            if ($user -and $user.PrimarySmtpAddress) { $smtp = [string]$user.PrimarySmtpAddress }
+        } catch {}
+        $recip2 = $ns.CreateRecipient($smtp)
+        if (-not $recip2.Resolve()) { $recip2 = $recip }
+        try { $shared = $ns.GetSharedDefaultFolder($recip2, 6) } catch {
+            throw "Outlook will not open the Inbox for '$wanted'. Open that shared mailbox once in Outlook, then try again. $($_.Exception.Message)"
+        }
+        $store = $shared.Store
+        $openedId = [string]$store.StoreID
+        $openedName = [string]$store.DisplayName
+        $askedForDefault = ($wanted -eq $defaultName) -or ($smtp -eq $defaultName)
+        if (-not $askedForDefault -and $openedId -eq $defaultId) {
+            throw "Outlook opened your mailbox ($defaultName) instead of '$wanted'. In Outlook go to File, Account Settings, Change, More Settings, Advanced, and add '$wanted' under Open these additional mailboxes. Restart Outlook and try again."
+        }
+        return Use-StoreInbox $store
     }
-    try {
-        return $ns.GetSharedDefaultFolder($recip, 6)
-    } catch {
-        throw "Outlook found '$wanted' but will not open its Inbox. Add the shared mailbox in Outlook (File, Account Settings, Change, More Settings, Advanced), restart Outlook, and try again. $($_.Exception.Message)"
+
+    foreach ($st in $ns.Stores) {
+        if ([string]$st.DisplayName -eq $wanted) { return Use-StoreInbox $st }
     }
+    throw "No Outlook mailbox is named '$wanted'."
 }
 function New-MailFolderUnder($parent, $parts) {
     $folder = $parent
@@ -839,24 +854,27 @@ function New-MailFolderUnder($parent, $parts) {
 """
 
 
-def create_in_mailbox(mailbox: str, folder_name: str) -> dict[str, Any]:
-    """Create a mail folder under a mailbox Inbox, including a shared mailbox opened by address."""
+def create_in_mailbox(mailbox: str, folder_name: str = "", folder_path: str = "") -> dict[str, Any]:
+    """Create a mail folder under a mailbox Inbox. An address opens that shared mailbox, not the default one."""
     if not str(mailbox or "").strip():
         return {"ok": False, "error": "Type the destination mailbox."}
     try:
-        parts = _folder_parts(folder_name, "")
+        parts = _folder_parts(folder_name, folder_path)
     except ValueError as exc:
         return {"ok": False, "error": str(exc)}
     ps = _MAILBOX_PS + r"""
     $inbox = Open-MailboxInbox ([string]$Params.mailbox)
     $created = New-MailFolderUnder $inbox $Params.parts
     $livePath = ""
+    $storeName = ""
     try { $livePath = [string]$created.FolderPath } catch {}
+    try { $storeName = [string]$created.Store.DisplayName } catch {}
     if (-not $livePath) { throw "Outlook did not keep the new folder." }
     Emit-MailOpsJson @{
         ok = $true
         folder_name = [string]$created.Name
         folder_path = $livePath
+        store_name = $storeName
         mailbox = [string]$Params.mailbox
     }
 """
@@ -980,7 +998,11 @@ def handle_api_post(path: str, payload: dict[str, Any]) -> tuple[int, dict[str, 
         )
     if clean == "/api/v1/outlook/mailbox/folder":
         body = payload or {}
-        return 200, create_in_mailbox(str(body.get("mailbox") or ""), str(body.get("folder_name") or ""))
+        return 200, create_in_mailbox(
+            str(body.get("mailbox") or ""),
+            str(body.get("folder_name") or ""),
+            str(body.get("folder_path") or ""),
+        )
     if clean == "/api/v1/outlook/mailbox/move":
         body = payload or {}
         return 200, move_inbox_messages(
