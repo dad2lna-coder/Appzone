@@ -4,7 +4,9 @@ Repair prompts for **MailOps** in this folder (`Mail/`).
 
 These bugs were verified against `main` on 2026-12-02. The server imports and the dashboard query layer run. What fails is data actually landing in SQLite, demo seed telling the truth, and a few request paths that never reach the handler the UI thinks they hit.
 
-Run the prompts **in order**. Paste **one** prompt into a fresh coding session that has this repo open. Finish and run that prompt's checks before starting the next.
+Run the prompts **in order**. Paste **one** prompt into a fresh coding session that has this repo open. Attach **only the files listed inside that prompt**. Do not upload the rest of `Mail/`. Finish and run that prompt's checks before starting the next.
+
+You never need `css/`, `assets/`, `js/api.js`, `js/app.js`, `js/navigation.js`, `js/classification.js`, `js/explorer.js`, `js/folders.js`, `js/migration.js`, `js/outlook_scanner.js`, or the backend modules that prompt does not name.
 
 ## Rules for every prompt
 
@@ -19,6 +21,15 @@ Run the prompts **in order**. Paste **one** prompt into a fresh coding session t
 ## Prompt 1 — Live Outlook scan must store every message
 
 You are repairing MailOps in the `Mail/` directory.
+
+### Files to attach
+
+Only these:
+
+- `backend/outlook_scanner.py`
+- `backend/database.py` (schema at the top is the part that matters: `messages`, `mailboxes`, `folders`, `conversations`)
+
+Nothing else. The checks below can be run against a temp database.
 
 ### Bug
 
@@ -73,6 +84,16 @@ Using a temp copy of the database (not the operator's live `data/mailops.db`):
 
 You are repairing MailOps in the `Mail/` directory. Prompt 1 is already done. Do not redo it.
 
+### Files to attach
+
+Only these:
+
+- `backend/database.py` (`seed_demo_dataset` and `reset_demo_data`)
+- `backend/main.py` (startup seed in `run_server`, and `POST /api/v1/demo/seed`)
+- `js/dashboard.js` (the two seed buttons at the bottom)
+- `data/config.json`
+- `data/.live_mode` if that file is still in the tree
+
 ### Bug
 
 `data/.live_mode` is committed. Its contents are a timestamp line `live_mode_enabled=...`.
@@ -123,6 +144,18 @@ Do not remove the live-mode guard. Do not auto-delete `.live_mode` at runtime.
 
 You are repairing MailOps in the `Mail/` directory. Prompts 1 and 2 are already done. Do not redo them.
 
+### Files to attach
+
+Only these:
+
+- `backend/main.py` (`do_POST` is the bug)
+- `backend/outlook_client.py` (the `handle_api_get` / `handle_api_post` functions at the bottom)
+- `backend/outlook_connector.py` (the `handle_api_get` / `handle_api_post` functions at the bottom)
+- `backend/outlook_scanner.py` (only `handle_api_get` / `handle_api_post` at the bottom)
+- `backend/graph_client.py` (only `handle_api_post`)
+
+Do not attach `js/outlook.js`. Leave its URLs alone. This prompt already lists them.
+
 ### Bug
 
 `backend/main.py` `MailOpsRequestHandler.do_POST` reads `rfile` in more than one branch.
@@ -172,6 +205,16 @@ Drive `do_POST` with a small fake handler or by calling the same dispatch helper
 
 You are repairing MailOps in the `Mail/` directory. Prompts 1–3 are already done. Do not redo them.
 
+### Files to attach
+
+Only these:
+
+- `backend/graph_client.py` (`load_config`, `save_config`, `log_audit_event`)
+- `backend/config.py`
+- `backend/database.py` (`audit_events` in `SCHEMA_SQL`, and `Database.log_audit`)
+- `data/config.json`
+- `js/settings.js` (form field ids only; do not restyle it)
+
 ### Bug
 
 Two config shapes share `data/config.json`.
@@ -217,9 +260,18 @@ On a temp copy of `data/config.json` that matches the current nested file:
 
 You are repairing MailOps in the `Mail/` directory. Prompts 1–4 are already done. Do not redo them.
 
+### Files to attach
+
+Only these:
+
+- `start_mailops.bat`
+- `js/settings.js`
+- `js/outlook.js` (only the exports at the bottom: `renderOutlookPanel` is `mountOutlookPanel`)
+- `README.md`
+
 ### Bug
 
-`start_mailops.bat` does:
+`start_mailops.bat` currently does:
 
 ```bat
 cd /d "C:\Users\James.R.Moore\OneDrive - USTSA\Desktop\Dev\Mail"
