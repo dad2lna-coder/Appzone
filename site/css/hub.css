@@ -117,6 +117,185 @@ a {
   outline-offset: 2px;
 }
 
+.top-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+  flex: 0 1 520px;
+  min-width: 0;
+}
+
+.top-actions .search {
+  flex: 1 1 220px;
+}
+
+.idea-open {
+  flex: none;
+  min-height: 44px;
+  padding: 0.55rem 0.95rem;
+  border: 1px solid rgba(124, 58, 237, 0.55);
+  border-radius: 999px;
+  background: rgba(124, 58, 237, 0.2);
+  color: var(--text);
+  font-size: 0.95rem;
+  font-weight: 650;
+  cursor: pointer;
+}
+
+.idea-open:focus-visible {
+  outline: 2px solid rgba(124, 58, 237, 0.75);
+  outline-offset: 2px;
+}
+
+#idea-dialog {
+  width: min(640px, calc(100vw - 24px));
+  max-width: 640px;
+  max-height: min(860px, calc(100vh - 24px));
+  margin: auto;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.045), rgba(255, 255, 255, 0.02)),
+    #0b1026;
+  color: var(--text);
+  box-shadow: 0 24px 80px rgba(0, 0, 0, 0.45);
+}
+
+#idea-dialog::backdrop {
+  background: rgba(5, 8, 22, 0.72);
+}
+
+.idea-form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  max-height: min(860px, calc(100vh - 24px));
+  overflow: auto;
+  padding: 22px;
+}
+
+.idea-form h2 {
+  margin: 0;
+  font-size: 1.45rem;
+  letter-spacing: -0.03em;
+}
+
+.idea-intro,
+.idea-file,
+.idea-note {
+  margin: 0;
+  color: var(--muted);
+}
+
+.idea-field,
+.idea-categories {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  min-width: 0;
+}
+
+.idea-field span,
+.idea-categories legend {
+  color: var(--text);
+  font-size: 0.92rem;
+  font-weight: 650;
+}
+
+.idea-form input,
+.idea-form textarea {
+  width: 100%;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: rgba(0, 0, 0, 0.35);
+  color: var(--text);
+  font: inherit;
+  font-size: 16px;
+  line-height: 1.45;
+  padding: 0.6rem 0.75rem;
+}
+
+.idea-form textarea {
+  resize: vertical;
+}
+
+.idea-form input:focus,
+.idea-form textarea:focus {
+  outline: 2px solid rgba(124, 58, 237, 0.75);
+  outline-offset: 2px;
+}
+
+.idea-checks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.idea-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 0 12px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--panel);
+}
+
+.idea-preview {
+  min-height: 140px;
+  white-space: pre;
+}
+
+.idea-warn,
+.idea-long {
+  margin: 0;
+  color: #fdba74;
+  font-weight: 650;
+}
+
+.idea-note a {
+  color: var(--cyan);
+}
+
+.idea-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.idea-primary,
+.idea-secondary {
+  min-height: 44px;
+  padding: 0.55rem 1rem;
+  border-radius: 999px;
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.idea-primary {
+  border: 0;
+  background: var(--purple);
+  color: #ffffff;
+}
+
+.idea-primary:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.idea-secondary {
+  border: 1px solid var(--line);
+  background: var(--panel);
+  color: var(--text);
+}
+
 .hero {
   position: relative;
   overflow: hidden;
@@ -532,6 +711,25 @@ a {
   .recent-item {
     grid-template-columns: 1fr;
     gap: 2px;
+  }
+
+  .top-actions {
+    width: 100%;
+    flex: none;
+  }
+
+  #idea-dialog {
+    width: 100%;
+    max-width: 100%;
+    max-height: 100%;
+    height: 100%;
+    border-radius: 0;
+    overflow: hidden;
+  }
+
+  .idea-form {
+    height: 100%;
+    max-height: 100%;
   }
 }
 
