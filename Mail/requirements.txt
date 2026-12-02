@@ -1,0 +1,6 @@
+# MailOps Python Dependencies
+# Phases 1-6 use ONLY the Python 3.10+ standard library (zero external installs required).
+# Uncomment the packages below in Phase 7 when enabling Microsoft Graph integration:
+#
+# msal>=1.28.0
+# requests>=2.31.0
