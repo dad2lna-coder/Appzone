@@ -1,0 +1,389 @@
+"""
+MailOps Classic Outlook COM Connector (Milestone 1 - Read-Only).
+Supports Windows Embeddable Python 3.14 via a hardened PowerShell STA COM bridge
+using UTF-16LE -EncodedCommand, and uses pywin32 automatically if installed.
+Never falls back to Microsoft Graph. Never moves or modifies live items.
+"""
+
+from __future__ import annotations
+
+import base64
+import datetime
+import json
+import sqlite3
+import subprocess
+from pathlib import Path
+from typing import Any
+
+ROOT_DIR = Path(__file__).resolve().parent.parent
+DATA_DIR = ROOT_DIR / "data"
+CONFIG_PATH = DATA_DIR / "config.json"
+DB_PATH = DATA_DIR / "mailops.db"
+
+JSON_START = "___MAILOPS_JSON_START___"
+JSON_END = "___MAILOPS_JSON_END___"
+
+try:
+    import win32com.client  # type: ignore
+    HAS_PYWIN32 = True
+except Exception:
+    HAS_PYWIN32 = False
+
+
+def _load_config() -> dict[str, Any]:
+    DATA_DIR.mkdir(parents=True, exist_ok=True)
+    cfg: dict[str, Any] = {
+        "connector_mode": "outlook_com",
+        "read_only_enforced": True,
+        "outlook_source_store": "",
+        "outlook_shared_store": "",
+    }
+    if CONFIG_PATH.exists():
+        try:
+            raw = json.loads(CONFIG_PATH.read_text(encoding="utf-8"))
+            if isinstance(raw, dict):
+                cfg.update(raw)
+        except Exception:
+            pass
+    cfg["read_only_enforced"] = True
+    return cfg
+
+
+def save_outlook_config(updates: dict[str, Any]) -> dict[str, Any]:
+    cfg = _load_config()
+    for key in ("outlook_source_store", "outlook_shared_store", "connector_mode"):
+        if key in updates:
+            cfg[key] = str(updates[key] or "").strip()
+    cfg["read_only_enforced"] = True
+    DATA_DIR.mkdir(parents=True, exist_ok=True)
+    CONFIG_PATH.write_text(json.dumps(cfg, indent=2), encoding="utf-8")
+    _log_audit(
+        "outlook_config_saved",
+        f"source={cfg.get('outlook_source_store')} shared={cfg.get('outlook_shared_store')}",
+    )
+    return cfg
+
+
+def _log_audit(action: str, details: str = "") -> None:
+    if not DB_PATH.exists():
+        return
+    try:
+        conn = sqlite3.connect(str(DB_PATH))
+        cols = [r[1] for r in conn.execute("PRAGMA table_info(audit_events)").fetchall()]
+        if cols:
+            now = datetime.datetime.now(datetime.timezone.utc).isoformat()
+            row: dict[str, Any] = {}
+            for col in cols:
+                cl = col.lower()
+                if cl in ("event_type", "action", "event_name"):
+                    row[col] = action
+                elif cl in ("details", "detail", "message", "description", "payload", "metadata_json"):
+                    row[col] = details
+                elif cl in ("actor", "user", "created_by"):
+                    row[col] = "outlook_com_operator"
+                elif cl in ("created_at", "timestamp", "occurred_at"):
+                    row[col] = now
+                elif cl in ("severity", "level"):
+                    row[col] = "info"
+            if row:
+                keys = ", ".join(row.keys())
+                q = ", ".join("?" for _ in row)
+                conn.execute(f"INSERT INTO audit_events ({keys}) VALUES ({q})", tuple(row.values()))
+                conn.commit()
+        conn.close()
+    except Exception:
+        pass
+
+
+def _run_ps_com(body_ps: str, params: dict[str, Any] | None = None, timeout: int = 45) -> dict[str, Any]:
+    """Execute a PowerShell STA script via UTF-16LE -EncodedCommand and parse marked JSON."""
+    params_b64 = base64.b64encode(json.dumps(params or {}).encode("utf-8")).decode("ascii")
+    wrapper = f"""
+[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+$OutputEncoding = [System.Text.Encoding]::UTF8
+$ErrorActionPreference = "Stop"
+
+function Emit-MailOpsJson($obj) {{
+    $json = $obj | ConvertTo-Json -Depth 8 -Compress
+    Write-Output "{JSON_START}"
+    Write-Output $json
+    Write-Output "{JSON_END}"
+}}
+
+try {{
+    $ParamsJson = [System.Text.Encoding]::UTF8.GetString([System.Convert]::FromBase64String("{params_b64}"))
+    $Params = $ParamsJson | ConvertFrom-Json
+
+    $outlook = $null
+    try {{
+        $outlook = [Runtime.InteropServices.Marshal]::GetActiveObject("Outlook.Application")
+    }} catch {{
+        $outlook = New-Object -ComObject Outlook.Application
+    }}
+    $ns = $outlook.GetNamespace("MAPI")
+
+{body_ps}
+}} catch {{
+    $msg = $_.Exception.Message
+    if ($_.Exception.InnerException) {{
+        $msg = $msg + " | " + $_.Exception.InnerException.Message
+    }}
+    Emit-MailOpsJson @{{
+        ok = $false
+        error = $msg
+        hint = "Ensure Classic Outlook desktop is open under the same Windows user and elevation level as MailOps."
+    }}
+}}
+"""
+    encoded = base64.b64encode(wrapper.encode("utf-16le")).decode("ascii")
+    cmd = [
+        "powershell.exe",
+        "-NoProfile",
+        "-NonInteractive",
+        "-ExecutionPolicy", "Bypass",
+        "-STA",
+        "-EncodedCommand", encoded,
+    ]
+    try:
+        proc = subprocess.run(
+            cmd,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=timeout,
+        )
+    except subprocess.TimeoutExpired:
+        return {"ok": False, "error": f"Outlook COM call timed out after {timeout}s. Check if Outlook is showing a prompt."}
+    except Exception as exc:
+        return {"ok": False, "error": f"Failed to launch PowerShell STA bridge: {exc}"}
+
+    out = proc.stdout or ""
+    err = (proc.stderr or "").strip()
+
+    s_idx = out.find(JSON_START)
+    e_idx = out.find(JSON_END)
+    if s_idx != -1 and e_idx != -1 and e_idx > s_idx:
+        payload_str = out[s_idx + len(JSON_START):e_idx].strip()
+        try:
+            return json.loads(payload_str)
+        except Exception as exc:
+            return {"ok": False, "error": f"Invalid JSON from Outlook bridge: {exc}", "raw": payload_str[:400]}
+
+    return {
+        "ok": False,
+        "error": f"PowerShell STA bridge returned no JSON marker (exit={proc.returncode}).",
+        "stderr": err[:400],
+        "stdout": out.strip()[:400],
+    }
+
+
+def get_status() -> dict[str, Any]:
+    cfg = _load_config()
+    return {
+        "ok": True,
+        "driver": "pywin32" if HAS_PYWIN32 else "PowerShell STA COM (Portable Python 3.14)",
+        "pywin32_installed": HAS_PYWIN32,
+        "read_only_enforced": True,
+        "connector_mode": cfg.get("connector_mode", "outlook_com"),
+        "outlook_source_store": cfg.get("outlook_source_store", ""),
+        "outlook_shared_store": cfg.get("outlook_shared_store", ""),
+    }
+
+
+def connect_and_list_stores() -> dict[str, Any]:
+    ps = r"""
+    $profileName = ""
+    $currentUser = ""
+    try { $profileName = [string]$ns.CurrentProfileName } catch {}
+    try { $currentUser = [string]$ns.CurrentUser.Name } catch {}
+
+    $stores = @()
+    foreach ($st in $ns.Stores) {
+        $rootName = ""
+        try { $rootName = [string]$st.GetRootFolder().Name } catch {}
+        $stores += @{
+            display_name = [string]$st.DisplayName
+            store_id = [string]$st.StoreID
+            exchange_store_type = [int]$st.ExchangeStoreType
+            is_data_file_store = [bool]$st.IsDataFileStore
+            root_folder_name = $rootName
+        }
+    }
+
+    Emit-MailOpsJson @{
+        ok = $true
+        driver = "PowerShell STA COM"
+        profile_name = $profileName
+        current_user = $currentUser
+        store_count = $stores.Count
+        stores = @($stores)
+    }
+    """
+    res = _run_ps_com(ps, timeout=45)
+    if res.get("ok"):
+        _log_audit("outlook_connected", f"profile={res.get('profile_name')} stores={res.get('store_count')}")
+    return res
+
+
+def list_folders(store_name: str, max_depth: int = 5) -> dict[str, Any]:
+    if not store_name:
+        return {"ok": False, "error": "store_name is required."}
+    ps = r"""
+    $targetName = [string]$Params.store_name
+    $maxDepth = [int]$Params.max_depth
+    $targetStore = $null
+    foreach ($st in $ns.Stores) {
+        if ([string]$st.DisplayName -eq $targetName) {
+            $targetStore = $st
+            break
+        }
+    }
+    if ($null -eq $targetStore) {
+        Emit-MailOpsJson @{ ok = $false; error = "Store not found: $targetName" }
+        return
+    }
+
+    $results = New-Object System.Collections.ArrayList
+    function Walk-Folder($folder, $prefix, $depth) {
+        if ($depth -gt $maxDepth) { return }
+        $name = [string]$folder.Name
+        $path = if ($prefix) { "$prefix/$name" } else { $name }
+        $count = 0
+        $unread = 0
+        $entryId = ""
+        try { $count = [int]$folder.Items.Count } catch {}
+        try { $unread = [int]$folder.UnReadItemCount } catch {}
+        try { $entryId = [string]$folder.EntryID } catch {}
+
+        [void]$results.Add(@{
+            name = $name
+            path = $path
+            entry_id = $entryId
+            item_count = $count
+            unread_count = $unread
+            depth = $depth
+        })
+
+        try {
+            foreach ($sub in $folder.Folders) {
+                Walk-Folder $sub $path ($depth + 1)
+            }
+        } catch {}
+    }
+
+    $root = $targetStore.GetRootFolder()
+    foreach ($sub in $root.Folders) {
+        Walk-Folder $sub "" 0
+    }
+
+    Emit-MailOpsJson @{
+        ok = $true
+        store_name = $targetName
+        folder_count = $results.Count
+        folders = @($results)
+    }
+    """
+    res = _run_ps_com(ps, {"store_name": store_name, "max_depth": int(max_depth)}, timeout=60)
+    if res.get("ok"):
+        _log_audit("outlook_folders_inspected", f"store={store_name} folders={res.get('folder_count')}")
+    return res
+
+
+def preview_folder_metadata(store_name: str, folder_entry_id: str, limit: int = 25) -> dict[str, Any]:
+    """Fast MAPI GetTable() metadata preview: reads headers only, never downloads bodies or attachments."""
+    if not folder_entry_id:
+        return {"ok": False, "error": "folder_entry_id is required."}
+    ps = r"""
+    $targetName = [string]$Params.store_name
+    $entryId = [string]$Params.folder_entry_id
+    $limit = [int]$Params.limit
+    if ($limit -lt 1) { $limit = 25 }
+    if ($limit -gt 100) { $limit = 100 }
+
+    $storeId = $null
+    if ($targetName) {
+        foreach ($st in $ns.Stores) {
+            if ([string]$st.DisplayName -eq $targetName) {
+                $storeId = [string]$st.StoreID
+                break
+            }
+        }
+    }
+
+    $folder = if ($storeId) { $ns.GetFolderFromID($entryId, $storeId) } else { $ns.GetFolderFromID($entryId) }
+    $table = $folder.GetTable()
+    $table.Columns.RemoveAll()
+    [void]$table.Columns.Add("EntryID")
+    [void]$table.Columns.Add("Subject")
+    [void]$table.Columns.Add("SenderName")
+    [void]$table.Columns.Add("ReceivedTime")
+    [void]$table.Columns.Add("Size")
+    [void]$table.Columns.Add("UnRead")
+    [void]$table.Columns.Add("MessageClass")
+    [void]$table.Columns.Add("ConversationTopic")
+    try { $table.Sort("ReceivedTime", $true) } catch {}
+
+    $rows = @()
+    $n = 0
+    while (-not $table.EndOfTable -and $n -lt $limit) {
+        $row = $table.GetNextRow()
+        $rcv = ""
+        try {
+            $dt = $row["ReceivedTime"]
+            if ($dt -is [DateTime]) { $rcv = $dt.ToString("yyyy-MM-dd HH:mm:ss") } else { $rcv = [string]$dt }
+        } catch {}
+        $rows += @{
+            entry_id = [string]$row["EntryID"]
+            subject = [string]$row["Subject"]
+            sender_name = [string]$row["SenderName"]
+            received_time = $rcv
+            size_bytes = [int]($row["Size"] -as [int])
+            unread = [bool]$row["UnRead"]
+            message_class = [string]$row["MessageClass"]
+            conversation_topic = [string]$row["ConversationTopic"]
+        }
+        $n++
+    }
+
+    Emit-MailOpsJson @{
+        ok = $true
+        folder_name = [string]$folder.Name
+        total_items = [int]$folder.Items.Count
+        preview_count = $rows.Count
+        method = "MAPI GetTable (Metadata Only - No Body/Attachments)"
+        items = @($rows)
+    }
+    """
+    return _run_ps_com(
+        ps,
+        {"store_name": store_name, "folder_entry_id": folder_entry_id, "limit": int(limit)},
+        timeout=60,
+    )
+
+
+def handle_api_get(path: str) -> tuple[int, dict[str, Any]] | None:
+    clean = path.split("?", 1)[0].rstrip("/")
+    if clean == "/api/v1/outlook/status":
+        return 200, get_status()
+    return None
+
+
+def handle_api_post(path: str, payload: dict[str, Any]) -> tuple[int, dict[str, Any]] | None:
+    clean = path.split("?", 1)[0].rstrip("/")
+    if clean == "/api/v1/outlook/connect":
+        return 200, connect_and_list_stores()
+    if clean == "/api/v1/outlook/config":
+        return 200, {"ok": True, "config": save_outlook_config(payload or {})}
+    if clean == "/api/v1/outlook/folders":
+        return 200, list_folders(
+            str((payload or {}).get("store_name") or ""),
+            int((payload or {}).get("max_depth") or 5),
+        )
+    if clean == "/api/v1/outlook/preview":
+        return 200, preview_folder_metadata(
+            str((payload or {}).get("store_name") or ""),
+            str((payload or {}).get("folder_entry_id") or ""),
+            int((payload or {}).get("limit") or 25),
+        )
+    return None

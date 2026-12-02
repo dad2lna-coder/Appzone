@@ -1,0 +1,81 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>MailOps — Microsoft 365 Email Operations Workbench</title>
+  <link rel="icon" type="image/svg+xml" href="assets/branding/mailops-mark.svg" />
+  <link rel="stylesheet" href="css/styles.css" />
+</head>
+<body>
+  <div id="app-shell" class="app-shell">
+    <aside id="sidebar" class="sidebar" aria-label="Primary Navigation">
+      <div class="sidebar-header">
+        <a href="#dashboard" class="brand" data-route="dashboard">
+          <img src="assets/branding/mailops-mark.svg" alt="MailOps Logo" class="brand-mark" width="34" height="34" />
+          <span class="brand-name">MailOps</span>
+        </a>
+        <button id="sidebar-toggle" class="icon-btn sidebar-toggle" type="button" title="Toggle sidebar" aria-label="Toggle sidebar">
+          <span aria-hidden="true">&#9776;</span>
+        </button>
+      </div>
+
+      <nav class="nav-menu">
+        <a href="#dashboard" class="nav-item active" data-route="dashboard">
+          <span class="nav-icon" data-icon="layout-dashboard"></span>
+          <span class="nav-label">Dashboard</span>
+        </a>
+        <a href="#explorer" class="nav-item" data-route="explorer">
+          <span class="nav-icon" data-icon="mail"></span>
+          <span class="nav-label">Email Explorer</span>
+        </a>
+        <a href="#folders" class="nav-item" data-route="folders">
+          <span class="nav-icon" data-icon="folder-tree"></span>
+          <span class="nav-label">Folder Architect</span>
+        </a>
+        <a href="#classification" class="nav-item" data-route="classification">
+          <span class="nav-icon" data-icon="tags"></span>
+          <span class="nav-label">Classification Studio</span>
+        </a>
+        <a href="#migration" class="nav-item" data-route="migration">
+          <span class="nav-icon" data-icon="arrow-left-right"></span>
+          <span class="nav-label">Migration Center</span>
+        </a>
+        <a href="#settings" class="nav-item" data-route="settings">
+          <span class="nav-icon" data-icon="settings"></span>
+          <span class="nav-label">Settings</span>
+        </a>
+      </nav>
+
+      <div class="sidebar-footer">
+        <div id="sidebar-connection" class="connection-pill">
+          <span class="status-dot status-dot--warning"></span>
+          <div class="connection-meta">
+            <span class="connection-title" id="sidebar-mode-label">Demo Mode</span>
+            <span class="connection-sub" id="sidebar-ro-label">Read-Only Enforced</span>
+          </div>
+        </div>
+      </div>
+    </aside>
+
+    <div class="workspace">
+      <header class="topbar">
+        <div class="topbar-left">
+          <h1 id="view-title" class="view-title">Dashboard</h1>
+          <span id="view-subtitle" class="view-subtitle">Operational Overview &amp; Mailbox Inventory</span>
+        </div>
+        <div class="topbar-right">
+          <span id="mode-badge" class="badge badge--warning">Demo Mode &bull; Read-Only</span>
+          <span id="health-badge" class="badge badge--neutral">Connecting...</span>
+        </div>
+      </header>
+
+      <main id="view-container" class="view-container" tabindex="-1">
+        <div class="loading-state">Loading MailOps workspace...</div>
+      </main>
+    </div>
+  </div>
+
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>

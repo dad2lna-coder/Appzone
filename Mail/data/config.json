@@ -1,0 +1,32 @@
+{
+  "connector_mode": "outlook_com",
+  "read_only_enforced": true,
+  "outlook_source_store": "",
+  "outlook_shared_store": "",
+  "app_name": "MailOps",
+  "version": "0.2.0",
+  "server": {
+    "host": "127.0.0.1",
+    "port": 8080
+  },
+  "mode": {
+    "operating_mode": "demo",
+    "read_only_enforced": true
+  },
+  "database": {
+    "path": "data/mailops.db"
+  },
+  "mailbox": {
+    "source_mailbox_upn": "",
+    "destination_shared_mailbox_upn": ""
+  },
+  "processing": {
+    "graph_page_size": 100,
+    "migration_batch_size": 50,
+    "max_retries": 5
+  },
+  "logging": {
+    "level": "INFO",
+    "file": "data/logs/mailops.log"
+  }
+}
