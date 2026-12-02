@@ -11,10 +11,13 @@ on:
         description: Path to an idea file, such as ideas/inbox/foo.md
         required: false
         type: string
+  issues:
+    types: [opened]
 
 permissions:
   contents: write
   pull-requests: write
+  issues: write
 
 concurrency:
   group: scaffold-app
@@ -22,6 +25,7 @@ concurrency:
 
 jobs:
   scaffold:
+    if: ${{ github.event_name != 'issues' || (github.event.issue.author_association == 'OWNER' && startsWith(github.event.issue.title, 'Idea:')) }}
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -41,6 +45,9 @@ jobs:
           IDEA_INPUT: ${{ github.event.inputs.idea }}
           BEFORE: ${{ github.event.before }}
           SHA: ${{ github.sha }}
+          ISSUE_NUMBER: ${{ github.event.issue.number }}
+          ISSUE_TITLE: ${{ github.event.issue.title }}
+          ISSUE_BODY: ${{ github.event.issue.body }}
         run: |
           set -euo pipefail
 
@@ -48,8 +55,33 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898283+github-actions[bot]@users.noreply.github.com"
 
+          note_failure() {
+            local text="$1"
+            {
+              echo "### $idea"
+              echo ""
+              printf '%s\n' "$text"
+            } >> "$GITHUB_STEP_SUMMARY"
+            if [ "$EVENT_NAME" = "issues" ]; then
+              printf '%s\n' "$text" | tail -n 40 > /tmp/issue-fail.md
+              gh issue comment "$ISSUE_NUMBER" --body-file /tmp/issue-fail.md || true
+            fi
+            failed=1
+          }
+
           ideas=()
-          if [ "$EVENT_NAME" = "workflow_dispatch" ] && [ -n "${IDEA_INPUT}" ]; then
+          if [ "$EVENT_NAME" = "issues" ]; then
+            printf '%s\n' "$ISSUE_BODY" > /tmp/issue-idea.md
+            if ! grep -q '^# ' /tmp/issue-idea.md; then
+              app_name="${ISSUE_TITLE#Idea:}"
+              app_name="${app_name#"${app_name%%[![:space:]]*}"}"
+              {
+                printf '# Application: %s\n\n' "$app_name"
+                printf '%s\n' "$ISSUE_BODY"
+              } > /tmp/issue-idea.md
+            fi
+            ideas+=("ideas/inbox/issue-${ISSUE_NUMBER}.md")
+          elif [ "$EVENT_NAME" = "workflow_dispatch" ] && [ -n "${IDEA_INPUT}" ]; then
             ideas+=("$IDEA_INPUT")
           elif [ -z "${BEFORE}" ] || [ "$BEFORE" = "0000000000000000000000000000000000000000" ]; then
             while IFS= read -r file; do
@@ -73,35 +105,25 @@ jobs:
             git reset --hard origin/main
             git clean -fd
 
+            if [ "$EVENT_NAME" = "issues" ]; then
+              mkdir -p ideas/inbox
+              cp /tmp/issue-idea.md "$idea"
+            fi
+
             case "$idea" in
               *..*)
-                {
-                  echo "### $idea"
-                  echo ""
-                  echo "Failed: idea path must stay inside \`ideas/inbox/\`."
-                } >> "$GITHUB_STEP_SUMMARY"
-                failed=1
+                note_failure "Failed: idea path must stay inside \`ideas/inbox/\`."
                 continue
                 ;;
               ideas/inbox/*.md) ;;
               *)
-                {
-                  echo "### $idea"
-                  echo ""
-                  echo "Failed: idea path must be an \`ideas/inbox/*.md\` file."
-                } >> "$GITHUB_STEP_SUMMARY"
-                failed=1
+                note_failure "Failed: idea path must be an \`ideas/inbox/*.md\` file."
                 continue
                 ;;
             esac
 
             if [ ! -f "$idea" ]; then
-              {
-                echo "### $idea"
-                echo ""
-                echo "Failed: idea file is not on main."
-              } >> "$GITHUB_STEP_SUMMARY"
-              failed=1
+              note_failure "Failed: idea file is not on main."
               continue
             fi
 
@@ -111,38 +133,32 @@ jobs:
             status=$?
             set -e
             if [ "$status" -ne 0 ]; then
-              {
-                echo "### $idea"
-                echo ""
-                echo "Scaffold failed."
-                echo ""
-                echo '```'
-                printf '%s\n' "$output" | tail -n 40
-                echo '```'
-              } >> "$GITHUB_STEP_SUMMARY"
-              failed=1
+              note_failure "$(printf '%s\n' "Scaffold failed." "" '```' "$(printf '%s\n' "$output" | tail -n 40)" '```')"
               continue
             fi
 
             slug=$(printf '%s\n' "$output" | awk -F= '/^slug=/{print $2}' | tail -n 1)
             if [ -z "$slug" ]; then
-              {
-                echo "### $idea"
-                echo ""
-                echo "Scaffold failed: no slug= line in the script output."
-              } >> "$GITHUB_STEP_SUMMARY"
-              failed=1
+              note_failure "Scaffold failed: no slug= line in the script output."
               continue
             fi
 
             if git ls-remote --exit-code --heads origin "scaffold/$slug" >/dev/null 2>&1; then
-              echo "Skipped \`$idea\`: branch \`scaffold/$slug\` already exists." >> "$GITHUB_STEP_SUMMARY"
+              skip_msg="Skipped \`$idea\`: branch \`scaffold/$slug\` already exists."
+              echo "$skip_msg" >> "$GITHUB_STEP_SUMMARY"
+              if [ "$EVENT_NAME" = "issues" ]; then
+                gh issue comment "$ISSUE_NUMBER" --body "$skip_msg"
+              fi
               continue
             fi
 
             open_prs=$(gh pr list --repo "$GITHUB_REPOSITORY" --head "scaffold/$slug" --state open --json number --jq 'length')
             if [ "$open_prs" != "0" ]; then
-              echo "Skipped \`$idea\`: an open pull request already uses \`scaffold/$slug\`." >> "$GITHUB_STEP_SUMMARY"
+              skip_msg="Skipped \`$idea\`: an open pull request already uses \`scaffold/$slug\`."
+              echo "$skip_msg" >> "$GITHUB_STEP_SUMMARY"
+              if [ "$EVENT_NAME" = "issues" ]; then
+                gh issue comment "$ISSUE_NUMBER" --body "$skip_msg"
+              fi
               continue
             fi
 
@@ -152,16 +168,7 @@ jobs:
             build_status=$?
             set -e
             if [ "$build_status" -ne 0 ]; then
-              {
-                echo "### $idea"
-                echo ""
-                echo "Build failed for \`apps/$slug\`."
-                echo ""
-                echo '```'
-                printf '%s\n' "$build_output" | tail -n 40
-                echo '```'
-              } >> "$GITHUB_STEP_SUMMARY"
-              failed=1
+              note_failure "$(printf '%s\n' "Build failed for \`apps/$slug\`." "" '```' "$(printf '%s\n' "$build_output" | tail -n 40)" '```')"
               continue
             fi
             rm -rf "apps/$slug/node_modules" "apps/$slug/dist"
@@ -171,61 +178,37 @@ jobs:
             catalog_status=$?
             set -e
             if [ "$catalog_status" -ne 0 ]; then
-              {
-                echo "### $idea"
-                echo ""
-                echo "Catalog check failed for \`apps/$slug\`."
-                echo ""
-                echo '```'
-                printf '%s\n' "$catalog_output" | tail -n 40
-                echo '```'
-              } >> "$GITHUB_STEP_SUMMARY"
-              failed=1
+              note_failure "$(printf '%s\n' "Catalog check failed for \`apps/$slug\`." "" '```' "$(printf '%s\n' "$catalog_output" | tail -n 40)" '```')"
               continue
             fi
 
             base=$(basename "$idea")
             if [ -e "ideas/processed/$base" ]; then
-              {
-                echo "### $idea"
-                echo ""
-                echo "Failed: \`ideas/processed/$base\` already exists."
-              } >> "$GITHUB_STEP_SUMMARY"
-              failed=1
+              note_failure "Failed: \`ideas/processed/$base\` already exists."
               continue
             fi
 
-            git mv "$idea" "ideas/processed/$base"
+            if git ls-files --error-unmatch "$idea" >/dev/null 2>&1; then
+              git mv "$idea" "ideas/processed/$base"
+            else
+              mkdir -p ideas/processed
+              mv "$idea" "ideas/processed/$base"
+            fi
             git checkout -b "scaffold/$slug"
             git add "apps/$slug" ideas/
             if ! git commit -m "feat(apps): scaffold $slug from idea"; then
-              {
-                echo "### $idea"
-                echo ""
-                echo "Failed: nothing to commit for \`apps/$slug\`."
-              } >> "$GITHUB_STEP_SUMMARY"
-              failed=1
+              note_failure "Failed: nothing to commit for \`apps/$slug\`."
               continue
             fi
 
             branch=$(git rev-parse --abbrev-ref HEAD)
             if [ "$branch" != "scaffold/$slug" ]; then
-              {
-                echo "### $idea"
-                echo ""
-                echo "Refusing to push \`$branch\`."
-              } >> "$GITHUB_STEP_SUMMARY"
-              failed=1
+              note_failure "Refusing to push \`$branch\`."
               continue
             fi
 
             if ! git push -u origin "scaffold/$slug"; then
-              {
-                echo "### $idea"
-                echo ""
-                echo "Push failed for \`scaffold/$slug\`."
-              } >> "$GITHUB_STEP_SUMMARY"
-              failed=1
+              note_failure "Push failed for \`scaffold/$slug\`."
               continue
             fi
 
@@ -236,16 +219,15 @@ jobs:
               node -e 'const fs=require("fs"); const e=process.env; const lines=["Scaffolded from `"+e.IDEA_FILE+"`.","","- Idea file: `"+e.IDEA_FILE+"` (moved to `ideas/processed/"+e.IDEA_BASE+"` in this pull request)","- New folder: `apps/"+e.APP_SLUG+"`","- Name: "+e.APP_NAME,"- Description: "+e.APP_DESCRIPTION,"","The build passed.","","## Checklist","","- [ ] Review the README idea","- [ ] Start building in src/","- [ ] Set status in app.json when ready",""]; fs.writeFileSync("/tmp/pr-body.md", lines.join("\n"));'
 
             if ! pr_url=$(gh pr create --repo "$GITHUB_REPOSITORY" --base main --head "scaffold/$slug" --title "feat(apps): scaffold $name" --body-file /tmp/pr-body.md); then
-              {
-                echo "### $idea"
-                echo ""
-                echo "Opening the pull request for \`scaffold/$slug\` failed."
-              } >> "$GITHUB_STEP_SUMMARY"
-              failed=1
+              note_failure "Opening the pull request for \`scaffold/$slug\` failed."
               continue
             fi
 
             echo "Opened $pr_url for \`$idea\` (\`apps/$slug\`)." >> "$GITHUB_STEP_SUMMARY"
+            if [ "$EVENT_NAME" = "issues" ]; then
+              gh issue comment "$ISSUE_NUMBER" --body "Scaffold PR opened: $pr_url"
+              gh issue close "$ISSUE_NUMBER"
+            fi
           done
 
           if [ "$failed" -ne 0 ]; then

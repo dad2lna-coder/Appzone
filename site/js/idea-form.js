@@ -4,7 +4,6 @@
   if (!dialog || !openButton) return;
 
   const STORAGE_KEY = "appzone.ideaDraft";
-  const PULLS_URL = "https://github.com/dad2lna-coder/Appzone/pulls";
   const FIELDS = [
     { key: "description", heading: "Description", rows: 2 },
     { key: "problem", heading: "Problem", rows: 2 },
@@ -21,7 +20,6 @@
   let apps = [];
   let categoryBox = null;
   let otherInput = null;
-  let fileLine = null;
   let warning = null;
   let preview = null;
   let tooLong = null;
@@ -146,11 +144,11 @@
     return parts.join("\n\n").trim();
   }
 
-  function githubUrl(slug, body) {
+  function issueUrl(name, body) {
     return (
-      "https://github.com/dad2lna-coder/Appzone/new/main?filename=ideas/inbox/" +
-      slug +
-      ".md&value=" +
+      "https://github.com/dad2lna-coder/Appzone/issues/new?title=" +
+      encodeURIComponent("Idea: " + name) +
+      "&body=" +
       encodeURIComponent(body)
     );
   }
@@ -195,17 +193,18 @@
     const name = normalize(inputs.name.value).trim();
     const slug = slugify(name);
     const body = markdown();
-    const url = slug ? githubUrl(slug, body) : "";
+    const url = slug ? issueUrl(name, body) : "";
     const hit = collision(slug);
     const long = Boolean(url) && url.length > 7000;
 
-    fileLine.textContent = slug ? "File name: ideas/inbox/" + slug + ".md" : "File name: ideas/inbox/";
     preview.value = body;
     warning.hidden = !hit;
     warning.textContent = hit
       ? "This name matches an existing app (" + (hit.folder || hit.id) + "). The scaffold will fail unless you rename it."
       : "";
     tooLong.hidden = !long;
+    tooLong.textContent =
+      "Too long for a link — use Copy Markdown and paste it into a new GitHub issue titled Idea: " + name;
     submitButton.disabled = !slug || long;
     submitButton.dataset.url = url;
   }
@@ -240,16 +239,11 @@
     note.replaceChildren();
     note.append(
       document.createTextNode(
-        "Tap Commit changes on GitHub. A pull request named 'feat(apps): scaffold " +
+        "Tap Submit new issue on GitHub. A pull request named 'feat(apps): scaffold " +
           name +
-          "' appears in about a minute. ",
+          "' appears a minute later, and a link to it is posted on the issue.",
       ),
     );
-    const link = el("a", null, "View pull requests");
-    link.href = PULLS_URL;
-    link.target = "_blank";
-    link.rel = "noopener noreferrer";
-    note.append(link);
     note.hidden = false;
   }
 
@@ -273,7 +267,7 @@
     const name = normalize(inputs.name.value).trim();
     const slug = slugify(name);
     const body = markdown();
-    const url = githubUrl(slug, body);
+    const url = issueUrl(name, body);
     if (!slug || url.length > 7000) {
       render();
       return;
@@ -312,7 +306,7 @@
 
     const heading = el("h2", null, "Submit an idea");
     heading.id = "idea-title";
-    const intro = el("p", "idea-intro", "Only the name is required. Committing the file on GitHub starts the scaffold.");
+    const intro = el("p", "idea-intro", "Only the name is required. Submitting the issue on GitHub starts the scaffold.");
     form.append(heading, intro);
 
     const nameLabel = el("label", "idea-field");
@@ -362,11 +356,10 @@
     notesLabel.append(fieldControl(notesField, draft.notes));
     form.append(notesLabel);
 
-    fileLine = el("p", "idea-file");
     warning = el("p", "idea-warn");
     warning.hidden = true;
     warning.setAttribute("role", "status");
-    tooLong = el("p", "idea-long", "Too long for a link — use Copy Markdown and paste it into GitHub");
+    tooLong = el("p", "idea-long");
     tooLong.hidden = true;
 
     const previewLabel = el("label", "idea-field");
@@ -382,7 +375,7 @@
     note.hidden = true;
 
     const actions = el("div", "idea-actions");
-    submitButton = el("button", "idea-primary", "Open in GitHub to submit");
+    submitButton = el("button", "idea-primary", "Open GitHub issue");
     submitButton.type = "submit";
     copyButton = el("button", "idea-secondary", "Copy Markdown");
     copyButton.type = "button";
@@ -392,7 +385,7 @@
     cancel.addEventListener("click", () => dialog.close());
     actions.append(submitButton, copyButton, cancel);
 
-    form.append(fileLine, warning, tooLong, previewLabel, note, actions);
+    form.append(warning, tooLong, previewLabel, note, actions);
     dialog.replaceChildren(form);
     renderCategories();
     render();
