@@ -444,7 +444,6 @@ try {{
             [
                 "powershell.exe",
                 "-NoProfile",
-                "-NonInteractive",
                 "-ExecutionPolicy", "Bypass",
                 "-STA",
                 "-File", str(ps_path),
@@ -1061,6 +1060,48 @@ def list_open_mailboxes() -> dict[str, Any]:
     return res
 
 
+def create_in_open_folder(folder_name: str) -> dict[str, Any]:
+    """Create a folder inside whichever mail folder is selected in Outlook."""
+    try:
+        parts = _folder_parts(folder_name, "")
+    except ValueError as exc:
+        return {"ok": False, "error": str(exc)}
+    ps = r"""
+    $explorer = $null
+    try { $explorer = $outlook.ActiveExplorer() } catch {}
+    if ($null -eq $explorer -or $null -eq $explorer.CurrentFolder) {
+        throw "Click the shared mailbox Inbox in Outlook first, then come back and create the folder."
+    }
+    $parent = $explorer.CurrentFolder
+    $parentPath = [string]$parent.FolderPath
+    foreach ($part in @($Params.parts)) {
+        $partName = [string]$part
+        if (-not $partName) { continue }
+        $found = $null
+        try { $found = $parent.Folders.Item($partName) } catch { $found = $null }
+        if ($null -eq $found) {
+            try { $found = $parent.Folders.Add($partName) } catch {
+                throw "Outlook refused to create '$partName' in $parentPath. If an Allow prompt is behind the browser, click Allow. $($_.Exception.Message)"
+            }
+        }
+        $parent = $found
+    }
+    $path = ""
+    $storeName = ""
+    try { $path = [string]$parent.FolderPath } catch {}
+    try { $storeName = [string]$parent.Store.DisplayName } catch {}
+    if (-not $path) { throw "Outlook did not keep the folder." }
+    try { $explorer.CurrentFolder = $parent } catch {}
+    Emit-MailOpsJson @{ ok = $true; folder_path = $path; store_name = $storeName; parent_path = $parentPath }
+"""
+    res = _run_ps_file(ps, {"parts": parts}, timeout=90)
+    if res.get("ok"):
+        _log_action(f"create open path={res.get('folder_path')}")
+    else:
+        _log_action(f"create open failed error={res.get('error')}")
+    return res
+
+
 def handle_api_get(path: str) -> tuple[int, dict[str, Any]] | None:
     clean = path.split("?", 1)[0].rstrip("/")
     if clean == "/api/v1/outlook/status":
@@ -1101,6 +1142,9 @@ def handle_api_post(path: str, payload: dict[str, Any]) -> tuple[int, dict[str, 
             str((payload or {}).get("destination_entry_id") or ""),
             list((payload or {}).get("entry_ids") or []),
         )
+    if clean == "/api/v1/outlook/folder/open":
+        body = payload or {}
+        return 200, create_in_open_folder(str(body.get("folder_name") or ""))
     if clean == "/api/v1/outlook/mailbox/folder":
         body = payload or {}
         return 200, create_in_mailbox(

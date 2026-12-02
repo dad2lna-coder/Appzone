@@ -78,7 +78,7 @@ export async function renderMigration(container) {
         <input id="mig-folder" type="text" placeholder="Vendors" maxlength="120" />
       </div>
       <div class="toolbar-actions" style="display:flex;flex-wrap:wrap;gap:8px;">
-        <button id="mig-create" class="btn btn--primary" type="button">Create folder</button>
+        <button id="mig-create" class="btn btn--primary" type="button">Create in the open Outlook folder</button>
         <button id="mig-move" class="btn btn--primary" type="button">Move 25 from source Inbox</button>
       </div>
       <p class="kpi-meta" style="margin-top:12px;">Classified mail is included even if it was never marked approved. Ready ${status.ready}. Missing an EntryID ${status.missing_entry_id}. Missing a folder ${status.missing_folder}.</p>
@@ -116,15 +116,15 @@ export async function renderMigration(container) {
 
   container.querySelector("#mig-create").addEventListener("click", async () => {
     const body = mailboxBody();
-    if (!body.mailbox || !body.folder_name) {
-      show("Type the destination mailbox and a folder name.");
+    if (!body.folder_name) {
+      show("Type a folder name. In Outlook, click the shared Inbox first.");
       return;
     }
-    show("Creating the folder in Outlook...");
+    show("Creating the folder in the Outlook folder you have open...");
     try {
-      const data = await apiJson("/api/v1/outlook/mailbox/folder", {
+      const data = await apiJson("/api/v1/outlook/folder/open", {
         method: "POST",
-        body: JSON.stringify({ mailbox: body.mailbox, folder_name: body.folder_name }),
+        body: JSON.stringify({ folder_name: body.folder_name }),
       });
       if (data.ok === false) throw new Error(data.error || "Outlook did not create the folder.");
       show("Created in " + (data.store_name || "Outlook") + ": " + (data.folder_path || body.folder_name));
