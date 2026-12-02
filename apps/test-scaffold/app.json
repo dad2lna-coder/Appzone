@@ -1,0 +1,14 @@
+{
+  "id": "test-scaffold",
+  "name": "Test Scaffold",
+  "description": "",
+  "version": "0.1.0",
+  "status": "Draft",
+  "framework": "svelte",
+  "entry": "index.html",
+  "build": "npm",
+  "created": "2026-12-02",
+  "categories": ["Tools"],
+  "icon": "🧩",
+  "accent": "#ef4444"
+}
