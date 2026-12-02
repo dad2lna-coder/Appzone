@@ -1,0 +1,14 @@
+{
+  "id": "leave-bid",
+  "name": "Leave Bid",
+  "description": "Bid and manage leave requests.",
+  "version": "1.0.0",
+  "status": "Live",
+  "framework": "vite",
+  "entry": "index.html",
+  "build": "npm",
+  "created": "2026-11-24",
+  "categories": ["Operations"],
+  "icon": "🗓️",
+  "accent": "#7c3aed"
+}

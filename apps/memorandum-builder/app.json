@@ -1,0 +1,14 @@
+{
+  "id": "memorandum-builder",
+  "name": "Memorandum Builder",
+  "description": "Create official and courtesy memos with Word, PDF, and CSV export.",
+  "version": "1.0.0",
+  "status": "Live",
+  "framework": "svelte",
+  "entry": "index.html",
+  "build": "static",
+  "created": "2026-11-24",
+  "categories": ["Productivity"],
+  "icon": "📝",
+  "accent": "#06b6d4"
+}

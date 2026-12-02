@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Chaos App Hub</title>
+  <link rel="stylesheet" href="css/hub.css">
+</head>
+<body>
+  <div class="wrap">
+    <header class="topbar">
+      <div class="brand">
+        <span class="orb" aria-hidden="true"></span>
+        <span class="wordmark">CHAOS</span>
+      </div>
+      <label class="search">
+        <span class="sr-only">Search apps</span>
+        <input id="search" type="search" placeholder="Search apps" autocomplete="off" enterkeyhint="search">
+      </label>
+    </header>
+
+    <section class="hero" aria-labelledby="hub-title">
+      <div class="glow glow-purple" aria-hidden="true"></div>
+      <div class="glow glow-blue" aria-hidden="true"></div>
+      <div class="horizon" aria-hidden="true"></div>
+      <div class="hero-copy">
+        <p class="kicker">Welcome to the</p>
+        <h1 id="hub-title"><span class="chaos">Chaos</span> App Hub</h1>
+        <p class="subtitle">Standalone apps, built and tested on GitHub Pages</p>
+      </div>
+    </section>
+
+    <section class="stats" id="stats" aria-label="Catalog summary"></section>
+    <div class="chips" id="chips" role="group" aria-label="Categories"></div>
+
+    <div id="grid" class="grid"></div>
+    <p id="empty" class="empty glass" hidden>No apps match that search. Try another name or category.</p>
+
+    <section class="recent" id="recent" hidden>
+      <h2>Recently updated</h2>
+      <div class="glass recent-panel">
+        <ul id="recent-list"></ul>
+      </div>
+    </section>
+
+    <div id="load-error" hidden>
+      <p class="error glass">Could not load the app catalog</p>
+      <ul id="fallback-list"></ul>
+    </div>
+
+    <footer class="footer">
+      <p>Chaos Ecosystem · Standalone apps powered by GitHub Pages</p>
+      <a href="https://github.com/dad2lna-coder/Appzone">dad2lna-coder/Appzone</a>
+    </footer>
+  </div>
+  <script src="js/hub.js"></script>
+</body>
+</html>
