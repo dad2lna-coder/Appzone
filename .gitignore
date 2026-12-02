@@ -12,7 +12,7 @@ Thumbs.db
 node_modules/
 .pnpm-store/
 package-lock.json
-!apps/leave-bid/package-lock.json
+!apps/*/package-lock.json
 !apps/example-app/baseline/package-lock.json
 yarn.lock
 

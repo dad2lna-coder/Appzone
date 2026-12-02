@@ -1,0 +1,14 @@
+{
+  "id": "example-app",
+  "name": "Leave Bid (Classic)",
+  "description": "Original single-file leave bid page.",
+  "version": "1.0.0",
+  "status": "Beta",
+  "framework": "html",
+  "entry": "index.html",
+  "build": "static",
+  "created": "2026-11-24",
+  "categories": ["Operations"],
+  "icon": "📅",
+  "accent": "#f59e0b"
+}

@@ -23,6 +23,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
@@ -62,27 +64,8 @@ jobs:
 
           mkdir -p _site/downloads && cp -R downloads/. _site/downloads/
 
-          {
-            echo '<!doctype html>'
-            echo '<html lang="en">'
-            echo '<head>'
-            echo '  <meta charset="utf-8">'
-            echo '  <meta name="viewport" content="width=device-width, initial-scale=1">'
-            echo '  <title>Appzone test site</title>'
-            echo '</head>'
-            echo '<body>'
-            echo '  <h1>Appzone</h1>'
-            echo '  <p>One test URL per app under <code>apps/</code>.</p>'
-            echo '  <ul>'
-            for app_dir in _site/*/; do
-              [ -d "$app_dir" ] || continue
-              app="$(basename "$app_dir")"
-              echo "    <li><a href=\"${app}/\">${app}</a></li>"
-            done
-            echo '  </ul>'
-            echo '</body>'
-            echo '</html>'
-          } > _site/index.html
+          cp -R site/. _site/
+          node tools/build-catalog.mjs _site/apps.json
 
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@v3
