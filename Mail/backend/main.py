@@ -73,11 +73,8 @@ from backend.mailbox_analyzer import (
     get_message_detail,
     query_messages,
 )
-import json
 from backend import graph_client as _graph_client
-import json
 from backend import outlook_connector as _outlook_connector
-import json
 from backend import outlook_client as _outlook_client
 from backend import outlook_scanner as _outlook_scanner
 
@@ -118,10 +115,11 @@ class MailOpsRequestHandler(BaseHTTPRequestHandler):
         self._send_json(status, {"ok": False, "error": {"code": code, "message": message}})
 
     def _read_json_body(self) -> dict[str, Any]:
-        length = int(self.headers.get("Content-Length", "0"))
+        length = int(self.headers.get("Content-Length", "0") or 0)
         if length <= 0:
             return {}
-        return json.loads(self.rfile.read(length).decode("utf-8"))
+        raw = self.rfile.read(length).decode("utf-8")
+        return json.loads(raw) if raw.strip() else {}
 
     def _serve_file(self, file_path: Path) -> None:
         resolved = file_path.resolve()
@@ -191,63 +189,47 @@ class MailOpsRequestHandler(BaseHTTPRequestHandler):
             return
         self.send_error(HTTPStatus.NOT_FOUND, "Resource not found")
 
+    def _dispatch_plugin_post(self, clean_path: str, payload: dict[str, Any]) -> tuple[int, dict[str, Any]] | None:
+        if clean_path.startswith("/api/v1/outlook/scanner/"):
+            res = _outlook_scanner.handle_api_post(self.path, payload)
+            if res is not None:
+                return res
+        if clean_path.startswith("/api/v1/outlook/"):
+            res = _outlook_client.handle_api_post(self.path, payload)
+            if res is not None:
+                return res
+            res = _outlook_connector.handle_api_post(self.path, payload)
+            if res is not None:
+                return res
+        if clean_path in (
+            "/api/v1/settings",
+            "/api/v1/graph/device-code",
+            "/api/v1/graph/poll",
+            "/api/v1/graph/sign-out",
+            "/api/v1/graph/test",
+            "/api/v1/backups",
+        ):
+            res = _graph_client.handle_api_post(self.path, payload)
+            if res is not None:
+                return res
+        return None
+
     def do_POST(self) -> None:
-        if self.path.split('?', 1)[0].rstrip('/').startswith('/api/v1/outlook/scanner/'):
-            _clen = int(self.headers.get('Content-Length', '0') or 0)
-            _raw = self.rfile.read(_clen).decode('utf-8') if _clen > 0 else '{}'
-            _payload = json.loads(_raw) if _raw.strip() else {}
-            _ols_res = _outlook_scanner.handle_api_post(self.path, _payload)
-            if _ols_res is not None:
-                _body = json.dumps(_ols_res[1]).encode('utf-8')
-                self.send_response(_ols_res[0])
-                self.send_header('Content-Type', 'application/json; charset=utf-8')
-                self.send_header('Content-Length', str(len(_body)))
-                self.end_headers()
-                self.wfile.write(_body)
-                return
-        if self.path.split('?', 1)[0].rstrip('/').startswith('/api/v1/outlook/'):
-            _clen = int(self.headers.get('Content-Length', '0') or 0)
-            _raw = self.rfile.read(_clen).decode('utf-8') if _clen > 0 else '{}'
-            _payload = json.loads(_raw) if _raw.strip() else {}
-            _ol_res = _outlook_client.handle_api_post(self.path, _payload)
-            if _ol_res is not None:
-                _body = json.dumps(_ol_res[1]).encode('utf-8')
-                self.send_response(_ol_res[0])
-                self.send_header('Content-Type', 'application/json; charset=utf-8')
-                self.send_header('Content-Length', str(len(_body)))
-                self.end_headers()
-                self.wfile.write(_body)
-                return
-        if self.path.split('?', 1)[0].rstrip('/').startswith('/api/v1/outlook/'):
-            _clen = int(self.headers.get('Content-Length', '0') or 0)
-            _raw = self.rfile.read(_clen).decode('utf-8') if _clen > 0 else '{}'
-            _payload = json.loads(_raw) if _raw.strip() else {}
-            _ol_res = _outlook_connector.handle_api_post(self.path, _payload)
-            if _ol_res is not None:
-                _body = json.dumps(_ol_res[1]).encode('utf-8')
-                self.send_response(_ol_res[0])
-                self.send_header('Content-Type', 'application/json; charset=utf-8')
-                self.send_header('Content-Length', str(len(_body)))
-                self.end_headers()
-                self.wfile.write(_body)
-                return
-        if self.path.split('?', 1)[0].rstrip('/') in ('/api/v1/settings', '/api/v1/graph/device-code', '/api/v1/graph/poll', '/api/v1/graph/sign-out', '/api/v1/graph/test', '/api/v1/backups'):
-            _clen = int(self.headers.get('Content-Length', '0') or 0)
-            _raw = self.rfile.read(_clen).decode('utf-8') if _clen > 0 else '{}'
-            _payload = json.loads(_raw) if _raw.strip() else {}
-            _p7_res = _graph_client.handle_api_post(self.path, _payload)
-            _body = json.dumps(_p7_res[1]).encode('utf-8')
-            self.send_response(_p7_res[0])
-            self.send_header('Content-Type', 'application/json; charset=utf-8')
-            self.send_header('Content-Length', str(len(_body)))
-            self.end_headers()
-            self.wfile.write(_body)
-            return
         parsed = urlparse(self.path)
+        clean_path = parsed.path.rstrip("/")
         if not parsed.path.startswith("/api/v1/"):
             self._send_error_json(HTTPStatus.NOT_FOUND, "NOT_FOUND", "Unknown endpoint.")
             return
-        self._handle_api_post(parsed.path)
+        try:
+            payload = self._read_json_body()
+        except ValueError as exc:
+            self._send_error_json(HTTPStatus.BAD_REQUEST, "INVALID_PAYLOAD", str(exc))
+            return
+        plugin_res = self._dispatch_plugin_post(clean_path, payload)
+        if plugin_res is not None:
+            self._send_json(plugin_res[0], plugin_res[1])
+            return
+        self._handle_api_post(parsed.path, payload)
 
     def _handle_api_get(self, path: str, query_params: dict[str, str]) -> None:
         try:
@@ -331,9 +313,10 @@ class MailOpsRequestHandler(BaseHTTPRequestHandler):
             self.server.logger.exception("API GET error on %s", path)
             self._send_error_json(HTTPStatus.INTERNAL_SERVER_ERROR, "SERVER_ERROR", str(exc))
 
-    def _handle_api_post(self, path: str) -> None:
+    def _handle_api_post(self, path: str, payload: dict[str, Any] | None = None) -> None:
         try:
-            payload = self._read_json_body()
+            if payload is None:
+                payload = self._read_json_body()
             if path == "/api/v1/messages/bulk-status":
                 result = bulk_update_message_status(
                     self.server.db,
