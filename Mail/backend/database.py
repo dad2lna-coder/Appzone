@@ -440,7 +440,12 @@ class Database:
     def seed_demo_dataset(self, message_count: int = 500, seed: int = 42) -> dict[str, Any]:
         """Populate a realistic operational Microsoft 365 demonstration dataset."""
         if (__import__('pathlib').Path(__file__).resolve().parent.parent / 'data' / '.live_mode').exists():  # data/.live_mode
-            return
+            return {
+                "ok": False,
+                "seeded": False,
+                "reason": "live_mode",
+                "message": "Live mode is on. Demo mail was not loaded.",
+            }
         rng = random.Random(seed)
         now_dt = datetime.now(timezone.utc)
         now_str = utc_now()

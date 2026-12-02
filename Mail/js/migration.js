@@ -1,12 +1,168 @@
-/** Migration Center Module — Scheduled for Phases 10-12. */
+/** Migration Center — Phases 10-12, live Outlook filing. */
+
+function loadPrefs() {
+  try {
+    return JSON.parse(window.localStorage.getItem("mailops_outlook_prefs_v1") || "{}");
+  } catch {
+    return {};
+  }
+}
+
+async function apiJson(url, options = {}) {
+  const res = await fetch(url, {
+    headers: { "Content-Type": "application/json", ...(options.headers || {}) },
+    ...options,
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    const msg = data && data.error;
+    throw new Error(typeof msg === "string" ? msg : (msg && msg.message) || ("HTTP " + res.status));
+  }
+  return data.data !== undefined ? data.data : data;
+}
+
+function esc(value) {
+  return String(value ?? "")
+    .replace(/&/g, "&")
+    .replace(/</g, "<")
+    .replace(/>/g, ">");
+}
+
 export async function renderMigration(container) {
+  const prefs = loadPrefs();
+  let status;
+  let notice = "";
+  try {
+    status = await apiJson("/api/v1/migration/status");
+  } catch (err) {
+    container.innerHTML = `<div class="card"><h2 class="card-title">Migration Center</h2><p>${esc(err.message)}</p></div>`;
+    return;
+  }
+  const latest = status.latest_batch;
+  const source = status.source_store || prefs.source_store || "";
+  const dest = status.dest_store || prefs.shared_store || source;
+
   container.innerHTML = `
-    <div class="card">
-      <h2 class="card-title">Migration Center (Scheduled for Phases 10&ndash;12)</h2>
-      <p class="kpi-meta">
-        Approved batch management, dry-run validation, checkpoint recovery, cross-mailbox transfer,
-        and post-migration verification will be built after Graph authorization is verified in Phases 7&ndash;9.
-      </p>
+    <div class="card" style="margin-bottom:16px;">
+      <div class="card-header">
+        <h2 class="card-title">Migration Center</h2>
+        <span class="badge ${status.live ? "badge--success" : "badge--warning"}">${status.live ? "Live" : "Demo"}</span>
+      </div>
+      <p class="kpi-meta">Phase 10 files classified mail into Outlook folders. Phase 11 checks the moved items. Phase 12 is this batch, the dry-run, and the manifest. Up to 25 messages move per run.</p>
+      <p id="mig-notice" class="kpi-meta"></p>
+      <div class="field" style="margin-top:12px;">
+        <label for="mig-source">Source mailbox</label>
+        <input id="mig-source" type="text" value="${esc(source)}" />
+      </div>
+      <div class="field">
+        <label for="mig-dest">Destination mailbox (blank uses the source)</label>
+        <input id="mig-dest" type="text" value="${esc(dest)}" />
+      </div>
+      <p class="kpi-meta">Ready ${status.ready}. Missing an EntryID ${status.missing_entry_id}. Missing a folder ${status.missing_folder}.</p>
+      <div class="toolbar-actions" style="display:flex;flex-wrap:wrap;gap:8px;">
+        <button id="mig-build" class="btn btn--primary" type="button">Build batch</button>
+        <button id="mig-dry" class="btn" type="button" ${latest ? "" : "disabled"}>Dry run</button>
+        <button id="mig-run" class="btn btn--primary" type="button" ${latest ? "" : "disabled"}>File next 25</button>
+        <button id="mig-verify" class="btn" type="button" ${latest ? "" : "disabled"}>Verify</button>
+        <button id="mig-manifest" class="btn" type="button" ${latest ? "" : "disabled"}>Manifest</button>
+      </div>
+      <p class="kpi-meta" style="margin-top:8px;">${latest ? `Batch ${esc(latest.batch_code)} is ${esc(latest.status)}. Filed ${latest.succeeded_messages}. Failed ${latest.failed_messages}.` : "No batch yet."}</p>
+      <div id="mig-preview"></div>
     </div>
   `;
+
+  const noticeEl = container.querySelector("#mig-notice");
+  const previewEl = container.querySelector("#mig-preview");
+  const batchId = latest ? latest.id : 0;
+
+  function stores() {
+    return {
+      source_store: container.querySelector("#mig-source").value.trim(),
+      dest_store: container.querySelector("#mig-dest").value.trim(),
+    };
+  }
+
+  function show(text) {
+    noticeEl.textContent = text;
+  }
+
+  container.querySelector("#mig-build").addEventListener("click", async () => {
+    show("Building the batch...");
+    try {
+      const data = await apiJson("/api/v1/migration/batch", {
+        method: "POST",
+        body: JSON.stringify(stores()),
+      });
+      if (data.ok === false) throw new Error(data.error || "Could not build a batch.");
+      show(`Queued ${data.queued} message(s) in ${data.batch_code}. Dry-run before filing.`);
+      await renderMigration(container);
+    } catch (err) {
+      show(err.message);
+    }
+  });
+
+  container.querySelector("#mig-dry")?.addEventListener("click", async () => {
+    show("Dry run only. Nothing is moved.");
+    try {
+      const data = await apiJson("/api/v1/migration/dry-run", {
+        method: "POST",
+        body: JSON.stringify({ batch_id: batchId }),
+      });
+      if (data.ok === false) throw new Error(data.error || "Dry run failed.");
+      const rows = data.preview || [];
+      previewEl.innerHTML = rows.length
+        ? `<table style="width:100%;border-collapse:collapse;font-size:13px;"><tbody>${rows.map((row) => `<tr><td style="padding:4px;border-bottom:1px solid var(--line, #ddd);">${esc(row.subject)}</td><td style="padding:4px;border-bottom:1px solid var(--line, #ddd);">${esc(row.folder_path)}</td></tr>`).join("")}</tbody></table>`
+        : "<p class='kpi-meta'>This batch has no rows.</p>";
+      show(data.note || "Dry run ready.");
+    } catch (err) {
+      show(err.message);
+    }
+  });
+
+  container.querySelector("#mig-run")?.addEventListener("click", async () => {
+    const chosen = stores();
+    if (!window.confirm("File the next 25 queued messages into Outlook?")) return;
+    show("Filing into Outlook...");
+    try {
+      const data = await apiJson("/api/v1/migration/run", {
+        method: "POST",
+        body: JSON.stringify({ batch_id: batchId, ...chosen }),
+      });
+      if (data.ok === false && !data.moved) throw new Error((data.errors && data.errors[0]) || data.error || "Filing failed.");
+      show(`Filed ${data.moved || 0}. Failed ${data.failed || 0}. ${data.errors && data.errors[0] ? data.errors[0] : ""}`);
+      await renderMigration(container);
+    } catch (err) {
+      show(err.message);
+    }
+  });
+
+  container.querySelector("#mig-verify")?.addEventListener("click", async () => {
+    show("Checking the destination mailbox...");
+    try {
+      const data = await apiJson("/api/v1/migration/verify", {
+        method: "POST",
+        body: JSON.stringify({ batch_id: batchId, ...stores() }),
+      });
+      if (data.ok === false && data.error) throw new Error(data.error);
+      show(`Verified ${data.verified || 0}. Mismatched ${data.mismatched || 0}. ${data.note || ""}`);
+    } catch (err) {
+      show(err.message);
+    }
+  });
+
+  container.querySelector("#mig-manifest")?.addEventListener("click", async () => {
+    try {
+      const data = await apiJson(`/api/v1/migration/manifest?batch_id=${batchId}`);
+      const blob = new Blob([JSON.stringify(data.payload, null, 2)], { type: "application/json" });
+      const link = document.createElement("a");
+      link.href = URL.createObjectURL(blob);
+      link.download = data.filename || "migration-manifest.json";
+      link.click();
+      show(`Manifest ${data.filename} downloaded.`);
+    } catch (err) {
+      show(err.message);
+    }
+  });
+
+  if (notice) show(notice);
 }

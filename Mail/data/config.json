@@ -10,7 +10,7 @@
     "port": 8080
   },
   "mode": {
-    "operating_mode": "demo",
+    "operating_mode": "live",
     "read_only_enforced": false
   },
   "database": {

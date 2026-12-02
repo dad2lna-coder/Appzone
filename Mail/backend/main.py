@@ -73,6 +73,8 @@ from backend.mailbox_analyzer import (
     get_message_detail,
     query_messages,
 )
+from backend.migration_engine import build_batch, dry_run, migration_status, run_batch
+from backend.verification import export_manifest, verify_batch
 from backend import graph_client as _graph_client
 from backend import outlook_connector as _outlook_connector
 from backend import outlook_client as _outlook_client
@@ -303,6 +305,16 @@ class MailOpsRequestHandler(BaseHTTPRequestHandler):
                     {"ok": True, "data": get_handoff_status(self.server.db, self.server.config)},
                 )
                 return
+            if path == "/api/v1/migration/status":
+                self._send_json(
+                    HTTPStatus.OK,
+                    {"ok": True, "data": migration_status(self.server.db, self.server.config)},
+                )
+                return
+            if path == "/api/v1/migration/manifest":
+                batch_id = int(query_params.get("batch_id") or 0)
+                self._send_json(HTTPStatus.OK, {"ok": True, "data": export_manifest(self.server.db, batch_id)})
+                return
             if path == "/api/v1/settings":
                 self._send_json(HTTPStatus.OK, {"ok": True, "data": self.server.config})
                 return
@@ -466,6 +478,33 @@ class MailOpsRequestHandler(BaseHTTPRequestHandler):
                 self.server.db.reset_demo_data()
                 self._send_json(HTTPStatus.OK, {"ok": True, "data": self.server.db.get_system_status()})
                 return
+            if path == "/api/v1/migration/batch":
+                self._send_json(HTTPStatus.OK, {"ok": True, "data": build_batch(
+                    self.server.db,
+                    str(payload.get("source_store") or ""),
+                    str(payload.get("dest_store") or ""),
+                )})
+                return
+            if path == "/api/v1/migration/dry-run":
+                self._send_json(HTTPStatus.OK, {"ok": True, "data": dry_run(
+                    self.server.db, int(payload.get("batch_id") or 0)
+                )})
+                return
+            if path == "/api/v1/migration/run":
+                self._send_json(HTTPStatus.OK, {"ok": True, "data": run_batch(
+                    self.server.db,
+                    int(payload.get("batch_id") or 0),
+                    str(payload.get("source_store") or ""),
+                    str(payload.get("dest_store") or ""),
+                )})
+                return
+            if path == "/api/v1/migration/verify":
+                self._send_json(HTTPStatus.OK, {"ok": True, "data": verify_batch(
+                    self.server.db,
+                    int(payload.get("batch_id") or 0),
+                    str(payload.get("dest_store") or payload.get("source_store") or ""),
+                )})
+                return
             self._send_error_json(HTTPStatus.NOT_FOUND, "NOT_FOUND", f"Endpoint not implemented: {path}")
         except ValueError as exc:
             self._send_error_json(HTTPStatus.BAD_REQUEST, "INVALID_PAYLOAD", str(exc))
@@ -479,8 +518,12 @@ def run_server() -> None:
     logger = configure_logging(config)
     db = Database(resolve_project_path(config["database"]["path"]))
     db.initialize()
-
-    if config["mode"]["operating_mode"] == "demo" and db.get_system_status()["counts"]["messages"] == 0:
+    live_flag = PROJECT_ROOT / "data" / ".live_mode"
+    if config["mode"]["operating_mode"] != "demo":
+        live_flag.parent.mkdir(parents=True, exist_ok=True)
+        if not live_flag.exists():
+            live_flag.write_text("live_mode_enabled=1\n", encoding="utf-8")
+    elif db.get_system_status()["counts"]["messages"] == 0:
         logger.info("Empty database detected in demo mode. Seeding initial 500-message demo dataset...")
         db.seed_demo_dataset(message_count=500)
 

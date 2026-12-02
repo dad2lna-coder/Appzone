@@ -8,7 +8,7 @@ import { renderDashboard } from "./dashboard.js";
 import { renderExplorer } from "./explorer.js";
 import { renderFolders } from "./folders.js";
 import { renderClassification } from "./classification.js";
-import { renderMigration } from "./migration.js";
+import { renderMigration } from "./migration.js?v=live12";
 import { renderSettings } from "./settings.js";
 
 const ROUTES = {
@@ -34,7 +34,7 @@ const ROUTES = {
   },
   migration: {
     title: "Migration Center",
-    subtitle: "Approved Batches, Dry-Run & Verification",
+    subtitle: "Live batches, dry-run, filing, and verification",
     render: renderMigration,
   },
   settings: {

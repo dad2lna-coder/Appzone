@@ -320,8 +320,8 @@ def _scope_matrix(granted: list[str], demo_mode: bool) -> list[dict[str, Any]]:
         },
         {
             "scope": "Mail.ReadWrite.Shared",
-            "purpose": "Phases 10-12 controlled migration (locked while Read-Only is enforced)",
-            "status": "locked_read_only",
+            "purpose": "Phases 10-12 file mail through Classic Outlook",
+            "status": "simulated" if demo_mode else "outlook_com",
         },
     ]
 

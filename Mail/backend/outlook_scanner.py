@@ -602,7 +602,7 @@ def _insert_batch(
 
         subj = str(it.get("subject") or "(No Subject)")
         sname = str(it.get("sender_name") or "")
-        semail = str(it.get("sender_email") or (sname if "@" in sname else ""))
+        semail = str(it.get("sender_email") or (sname if "@" in sname else "")) or "unknown"
         sdom = semail.split("@", 1)[1].lower() if "@" in semail else ""
         rcv = str(it.get("received_time") or now)
         sz = int(it.get("size_bytes") or 0)
@@ -614,9 +614,8 @@ def _insert_batch(
             row: dict[str, Any] = {}
             mapping = {
                 "mailbox_id": mailbox_id or 0,
-                "folder_id": folder_id or 0,
-                "source_folder_id": folder_id or 0,
                 "external_id": eid,
+                "source_message_id": eid,
                 "graph_id": eid,
                 "internet_message_id": inet or f"outlook-{h}",
                 "subject": subj,
@@ -635,21 +634,24 @@ def _insert_batch(
                 "has_attachments": 1 if it.get("has_attachments") else 0,
                 "importance": str(it.get("importance") or "normal"),
                 "conversation_topic": topic,
-                "conversation_id": hashlib.md5(topic.encode("utf-8", errors="ignore")).hexdigest()[:24],
                 "folder_path": fpath,
                 "source_folder_path": fpath,
                 "message_class": str(it.get("message_class") or "IPM.Note"),
                 "body_preview": "[Live Outlook COM Metadata]",
                 "is_demo": 0,
+                "indexed_at": now,
                 "created_at": now,
                 "updated_at": now,
             }
+            if folder_id:
+                mapping["folder_id"] = folder_id
+                mapping["source_folder_id"] = folder_id
             for k, v in mapping.items():
                 if k in col_map and v is not None:
                     row[k] = v
             for status_col, fallback in [
                 ("classification_status", "unclassified"),
-                ("migration_status", "not_started"),
+                ("migration_status", "unreviewed"),
             ]:
                 if status_col in col_map and col_map[status_col]["default"] is None:
                     row[status_col] = fallback
@@ -660,14 +662,22 @@ def _insert_batch(
                         f"INSERT OR IGNORE INTO messages ({', '.join(row)}) VALUES ({', '.join('?' for _ in row)})",
                         tuple(row.values()),
                     )
-                    if cur.lastrowid:
+                    if cur.rowcount:
                         mid = int(cur.lastrowid)
+                        ins += 1
+                    else:
+                        skp += 1
+                        found = conn.execute(
+                            "SELECT id FROM messages WHERE mailbox_id = ? AND source_message_id = ?",
+                            (mailbox_id, eid),
+                        ).fetchone()
+                        if found:
+                            mid = int(found[0])
                 except Exception as exc:
                     if not first_err:
                         first_err = f"messages insert error: {exc}"
 
         map_rows.append((eid, store_name, store_id, feid, fpath, inet, mid, rcv, sz, now))
-        ins += 1
 
     if map_rows:
         conn.executemany(

@@ -438,7 +438,7 @@ try {{
 }}
 """
     try:
-        ps_path.write_text(script, encoding="utf-8")
+        ps_path.write_text(script, encoding="utf-8-sig")
         params_path.write_text(json.dumps(params or {}), encoding="utf-8")
         proc = subprocess.run(
             [
@@ -653,6 +653,166 @@ def move_messages(store_name: str, destination_entry_id: str, entry_ids: list[An
             "outlook_messages_filed",
             f"store={store_name} dest={res.get('destination_name')} moved={res.get('moved')} failed={res.get('failed')}",
         )
+    return res
+
+
+def _result_list(value: Any) -> list[dict[str, Any]]:
+    if isinstance(value, list):
+        return [row for row in value if isinstance(row, dict)]
+    if isinstance(value, dict):
+        return [value]
+    return []
+
+
+def file_messages(
+    source_store: str,
+    dest_store: str,
+    folder_path: str,
+    entry_ids: list[Any],
+) -> dict[str, Any]:
+    """Create the destination folder path and move mail into it. Same store files in place."""
+    if not str(source_store or "").strip():
+        return {"ok": False, "error": "Select the source Outlook mailbox first."}
+    try:
+        parts = _folder_parts("", folder_path)
+    except ValueError as exc:
+        return {"ok": False, "error": str(exc)}
+    ids: list[str] = []
+    seen: set[str] = set()
+    for raw in entry_ids or []:
+        eid = str(raw or "").strip()
+        if eid and eid not in seen:
+            seen.add(eid)
+            ids.append(eid)
+    if not ids:
+        return {"ok": False, "error": "No Outlook EntryIDs to file."}
+    if len(ids) > 25:
+        return {"ok": False, "error": "File up to 25 messages per run."}
+    ps = r"""
+    function Find-Store($name) {
+        foreach ($st in $ns.Stores) {
+            if ([string]$st.DisplayName -eq $name) { return $st }
+        }
+        return $null
+    }
+    $sourceName = [string]$Params.source_store
+    $destName = [string]$Params.dest_store
+    if (-not $destName) { $destName = $sourceName }
+    $sourceStore = Find-Store $sourceName
+    $destStore = Find-Store $destName
+    if ($null -eq $sourceStore) { throw "Source store not found: $sourceName" }
+    if ($null -eq $destStore) { throw "Destination store not found: $destName" }
+    $sourceStoreId = [string]$sourceStore.StoreID
+    try { $parent = $destStore.GetDefaultFolder(6) } catch { $parent = $destStore.GetRootFolder() }
+    foreach ($part in @($Params.parts)) {
+        $name = [string]$part
+        if (-not $name) { continue }
+        $found = $null
+        foreach ($child in $parent.Folders) {
+            if ([string]$child.Name -eq $name) { $found = $child; break }
+        }
+        if ($null -eq $found) {
+            $found = $parent.Folders.Add($name)
+            try { $found.PropertyAccessor.SetProperty("http://schemas.microsoft.com/mapi/proptag/0x3613001E", "IPF.Note") } catch {}
+        }
+        $parent = $found
+    }
+    $results = New-Object System.Collections.ArrayList
+    foreach ($eid in @($Params.entry_ids)) {
+        $id = [string]$eid
+        if (-not $id) { continue }
+        try {
+            $item = $ns.GetItemFromID($id, $sourceStoreId)
+            $cls = ""
+            try { $cls = [string]$item.MessageClass } catch {}
+            if ($cls -and -not $cls.StartsWith("IPM.Note")) {
+                [void]$results.Add(@{ ok = $false; skipped = $true; source_entry_id = $id; error = "Not a mail item" })
+                continue
+            }
+            $subject = ""
+            try { $subject = [string]$item.Subject } catch {}
+            $moved = $item.Move($parent)
+            $newId = ""
+            try { $newId = [string]$moved.EntryID } catch {}
+            if (-not $newId) { throw "Move did not return a destination item." }
+            [void]$results.Add(@{ ok = $true; source_entry_id = $id; destination_entry_id = $newId; subject = $subject })
+        } catch {
+            [void]$results.Add(@{ ok = $false; source_entry_id = $id; error = $_.Exception.Message })
+        }
+    }
+    $livePath = ""
+    try { $livePath = [string]$parent.FolderPath } catch {}
+    Emit-MailOpsJson @{
+        ok = $true
+        action = "file_messages"
+        source_store = $sourceName
+        dest_store = $destName
+        folder_path = $livePath
+        results = @($results)
+    }
+"""
+    res = _run_ps_file(
+        ps,
+        {
+            "source_store": source_store.strip(),
+            "dest_store": str(dest_store or source_store).strip(),
+            "parts": parts,
+            "entry_ids": ids,
+        },
+        timeout=180,
+    )
+    if res.get("ok"):
+        res["results"] = _result_list(res.get("results"))
+        _log_action(
+            f"file store={source_store} dest={dest_store or source_store} path={res.get('folder_path')} n={len(ids)}"
+        )
+    else:
+        _log_action(f"file failed store={source_store} path={folder_path} error={res.get('error')}")
+    return res
+
+
+def verify_saved_items(store_name: str, checks: list[dict[str, Any]]) -> dict[str, Any]:
+    """Confirm moved items still exist in the destination store."""
+    if not str(store_name or "").strip():
+        return {"ok": False, "error": "Destination store is required to verify."}
+    payload_checks = []
+    for row in checks or []:
+        eid = str(row.get("entry_id") or "").strip()
+        if eid:
+            payload_checks.append({"entry_id": eid, "subject": str(row.get("subject") or "")})
+    if not payload_checks:
+        return {"ok": True, "results": []}
+    if len(payload_checks) > 25:
+        payload_checks = payload_checks[:25]
+    ps = r"""
+    $targetName = [string]$Params.store_name
+    $targetStore = $null
+    foreach ($st in $ns.Stores) {
+        if ([string]$st.DisplayName -eq $targetName) { $targetStore = $st; break }
+    }
+    if ($null -eq $targetStore) { throw "Store not found: $targetName" }
+    $storeId = [string]$targetStore.StoreID
+    $results = New-Object System.Collections.ArrayList
+    foreach ($check in @($Params.checks)) {
+        $id = [string]$check.entry_id
+        $expected = [string]$check.subject
+        try {
+            $item = $ns.GetItemFromID($id, $storeId)
+            $subject = ""
+            try { $subject = [string]$item.Subject } catch {}
+            $folderPath = ""
+            try { $folderPath = [string]$item.Parent.FolderPath } catch {}
+            $match = (-not $expected) -or ($subject -eq $expected)
+            [void]$results.Add(@{ ok = $true; entry_id = $id; subject = $subject; folder_path = $folderPath; subject_match = [bool]$match })
+        } catch {
+            [void]$results.Add(@{ ok = $false; entry_id = $id; error = $_.Exception.Message })
+        }
+    }
+    Emit-MailOpsJson @{ ok = $true; results = @($results) }
+"""
+    res = _run_ps_file(ps, {"store_name": store_name.strip(), "checks": payload_checks}, timeout=120)
+    if res.get("ok"):
+        res["results"] = _result_list(res.get("results"))
     return res
 
 
