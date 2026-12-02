@@ -796,9 +796,8 @@ _MAILBOX_PS = r"""
 function Open-MailboxInbox([string]$name) {
     $wanted = $name.Trim()
     if (-not $wanted) { throw "Type the mailbox name or address." }
-    $defaultStore = $ns.DefaultStore
-    $defaultId = [string]$defaultStore.StoreID
-    $defaultName = [string]$defaultStore.DisplayName
+    $alias = $wanted
+    if ($wanted -match "@") { $alias = $wanted.Split("@")[0] }
 
     function Use-StoreInbox($store) {
         foreach ($child in $store.GetRootFolder().Folders) {
@@ -807,11 +806,23 @@ function Open-MailboxInbox([string]$name) {
         return $store.GetRootFolder()
     }
 
-    if ($wanted -match "@") {
+    $names = New-Object System.Collections.ArrayList
+    foreach ($st in $ns.Stores) {
+        $dn = [string]$st.DisplayName
+        if ($dn) { [void]$names.Add($dn) }
+        $hit = ($dn -eq $wanted) -or ($dn -eq $alias) -or ($dn -like "*$alias*")
+        if (-not $hit) { continue }
+        return Use-StoreInbox $st
+    }
+
+    if ($wanted -notmatch "@") {
+        $open = ($names -join ", ")
+        throw "No open Outlook mailbox is named '$wanted'. Open mailboxes: $open"
+    }
+
+    try {
         $recip = $ns.CreateRecipient($wanted)
-        if (-not $recip.Resolve()) {
-            throw "Outlook cannot resolve '$wanted'. Use the mailbox address from the Global Address List."
-        }
+        if (-not $recip.Resolve()) { throw "Outlook cannot resolve '$wanted'." }
         $smtp = $wanted
         try {
             $user = $recip.AddressEntry.GetExchangeUser()
@@ -819,23 +830,12 @@ function Open-MailboxInbox([string]$name) {
         } catch {}
         $recip2 = $ns.CreateRecipient($smtp)
         if (-not $recip2.Resolve()) { $recip2 = $recip }
-        try { $shared = $ns.GetSharedDefaultFolder($recip2, 6) } catch {
-            throw "Outlook will not open the Inbox for '$wanted'. Open that shared mailbox once in Outlook, then try again. $($_.Exception.Message)"
-        }
-        $store = $shared.Store
-        $openedId = [string]$store.StoreID
-        $openedName = [string]$store.DisplayName
-        $askedForDefault = ($wanted -eq $defaultName) -or ($smtp -eq $defaultName)
-        if (-not $askedForDefault -and $openedId -eq $defaultId) {
-            throw "Outlook opened your mailbox ($defaultName) instead of '$wanted'. In Outlook go to File, Account Settings, Change, More Settings, Advanced, and add '$wanted' under Open these additional mailboxes. Restart Outlook and try again."
-        }
-        return Use-StoreInbox $store
+        $shared = $ns.GetSharedDefaultFolder($recip2, 6)
+        return Use-StoreInbox $shared.Store
+    } catch {
+        $open = ($names -join ", ")
+        throw "Outlook aborted opening '$wanted' (the shared-mailbox prompt cannot be answered from MailOps). Click that mailbox once in Outlook's folder list so it stays open, then type its folder-list name here instead of the address. Open now: $open. $($_.Exception.Message)"
     }
-
-    foreach ($st in $ns.Stores) {
-        if ([string]$st.DisplayName -eq $wanted) { return Use-StoreInbox $st }
-    }
-    throw "No Outlook mailbox is named '$wanted'."
 }
 function New-MailFolderUnder($parent, $parts) {
     $folder = $parent
