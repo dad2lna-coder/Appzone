@@ -104,7 +104,6 @@ def save_config(updates: dict[str, Any]) -> dict[str, Any]:
     if "demo_mode" in clean:
         mode_cfg = dict(cfg["mode"]) if isinstance(cfg.get("mode"), dict) else {}
         mode_cfg["operating_mode"] = "demo" if bool(clean["demo_mode"]) else "live"
-        mode_cfg["read_only_enforced"] = True
         cfg["mode"] = mode_cfg
     if "source_mailbox" in clean or "shared_mailbox" in clean:
         mailbox_cfg = dict(cfg["mailbox"]) if isinstance(cfg.get("mailbox"), dict) else {}
@@ -321,8 +320,8 @@ def _scope_matrix(granted: list[str], demo_mode: bool) -> list[dict[str, Any]]:
         },
         {
             "scope": "Mail.ReadWrite.Shared",
-            "purpose": "Phases 10-12 controlled migration (locked while Read-Only is enforced)",
-            "status": "locked_read_only",
+            "purpose": "Phases 10-12 file mail through Classic Outlook",
+            "status": "simulated" if demo_mode else "outlook_com",
         },
     ]
 

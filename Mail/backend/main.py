@@ -53,7 +53,7 @@ from backend.classifier import (
     toggle_rule,
 )
 from backend.config import PROJECT_ROOT, configure_logging, load_config, resolve_project_path
-from backend.database import Database
+from backend.database import Database, utc_now
 from backend.folder_manager import (
     approve_all_proposed_folders,
     assign_classifications_to_folder,
@@ -84,6 +84,388 @@ mimetypes.add_type("image/svg+xml", ".svg")
 mimetypes.add_type("image/png", ".png")
 
 ALLOWED_STATIC_PREFIXES = ("/css/", "/js/", "/assets/")
+_MIGRATE_LIMIT = 25
+
+
+def _migrate_table(conn: Any, name: str) -> bool:
+    return conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?",
+        (name,),
+    ).fetchone() is not None
+
+
+def _migrate_mailbox(conn: Any, role: str, display_name: str) -> int:
+    name = (display_name or role).strip() or role
+    email = f"{role}.{name}".replace(" ", "")[:180] + "@outlook.local"
+    row = conn.execute("SELECT id FROM mailboxes WHERE email_address = ?", (email,)).fetchone()
+    if row:
+        return int(row["id"])
+    now = utc_now()
+    cur = conn.execute(
+        """
+        INSERT INTO mailboxes (
+            role, display_name, email_address, tenant_id, connection_status,
+            is_read_only, last_synced_at, created_at, updated_at
+        ) VALUES (?, ?, ?, '', 'connected', 0, ?, ?, ?)
+        """,
+        (role, name, email, now, now, now),
+    )
+    return int(cur.lastrowid)
+
+
+def _migrate_candidates(conn: Any) -> list[Any]:
+    if _migrate_table(conn, "outlook_item_map"):
+        entry = """
+            COALESCE(
+                NULLIF(m.source_message_id, ''),
+                (
+                    SELECT om.outlook_entry_id FROM outlook_item_map om
+                    WHERE om.message_id = m.id
+                      AND om.internet_message_id != ''
+                      AND om.internet_message_id = m.internet_message_id
+                    LIMIT 1
+                )
+            )
+        """
+    else:
+        entry = "NULLIF(m.source_message_id, '')"
+    return conn.execute(
+        f"""
+        SELECT m.id, m.subject, m.migration_status, m.proposed_folder_id,
+               {entry} AS entry_id,
+               COALESCE(
+                    (SELECT full_path FROM folders WHERE id = m.proposed_folder_id),
+                    (
+                        SELECT f.full_path FROM classifications c
+                        JOIN folders f ON f.id = c.proposed_folder_id
+                        WHERE c.message_id = m.id
+                        ORDER BY c.id DESC LIMIT 1
+                    )
+               ) AS folder_path
+        FROM messages m
+        WHERE m.migration_status IN ('classified', 'approved', 'queued', 'failed')
+        """
+    ).fetchall()
+
+
+def migration_status(db: Database, config: dict[str, Any]) -> dict[str, Any]:
+    with db.connect() as conn:
+        counts = {
+            row["migration_status"]: int(row["c"])
+            for row in conn.execute(
+                "SELECT migration_status, COUNT(*) AS c FROM messages GROUP BY migration_status"
+            )
+        }
+        ready = missing_entry = missing_folder = 0
+        for row in _migrate_candidates(conn):
+            if not row["folder_path"]:
+                missing_folder += 1
+            elif not row["entry_id"]:
+                missing_entry += 1
+            else:
+                ready += 1
+        latest = conn.execute(
+            """
+            SELECT id, batch_code, name, status, total_messages, succeeded_messages, failed_messages
+            FROM migration_batches ORDER BY id DESC LIMIT 1
+            """
+        ).fetchone()
+    mode = (config.get("mode") or {}).get("operating_mode", "live")
+    return {
+        "operating_mode": mode,
+        "live": mode != "demo",
+        "counts": counts,
+        "ready": ready,
+        "missing_entry_id": missing_entry,
+        "missing_folder": missing_folder,
+        "latest_batch": dict(latest) if latest else None,
+        "source_store": config.get("outlook_source_store") or "",
+        "dest_store": config.get("outlook_shared_store") or "",
+    }
+
+
+def build_batch(db: Database, source_store: str, dest_store: str) -> dict[str, Any]:
+    source_store = source_store.strip()
+    dest_store = dest_store.strip() or source_store
+    if not source_store:
+        return {"ok": False, "error": "Select the source mailbox in Settings first."}
+    now = utc_now()
+    with db.connect() as conn:
+        ready = []
+        skipped = {"missing_folder": 0, "missing_entry_id": 0}
+        for row in _migrate_candidates(conn):
+            if not row["folder_path"]:
+                skipped["missing_folder"] += 1
+            elif not row["entry_id"]:
+                skipped["missing_entry_id"] += 1
+            else:
+                ready.append(row)
+        if not ready:
+            return {
+                "ok": False,
+                "error": "Nothing is ready to file. Classify mail into a folder and scan Outlook so each message has an EntryID.",
+                "skipped": skipped,
+            }
+        source_id = _migrate_mailbox(conn, "source", source_store)
+        dest_id = _migrate_mailbox(conn, "destination", dest_store)
+        code = "LIVE-" + now.replace("-", "").replace(":", "")
+        cur = conn.execute(
+            """
+            INSERT INTO migration_batches (
+                batch_code, name, source_mailbox_id, destination_mailbox_id, is_dry_run, status,
+                total_messages, created_at, updated_at
+            ) VALUES (?, ?, ?, ?, 1, 'draft', ?, ?, ?)
+            """,
+            (code, f"File into {dest_store}", source_id, dest_id, len(ready), now, now),
+        )
+        batch_id = int(cur.lastrowid)
+        for row in ready:
+            conn.execute(
+                """
+                INSERT INTO migration_operations (
+                    batch_id, message_id, source_message_id, destination_folder_id,
+                    operation_status, metadata_notes
+                ) VALUES (?, ?, ?, ?, 'pending', ?)
+                """,
+                (batch_id, row["id"], row["entry_id"], row["proposed_folder_id"], row["folder_path"]),
+            )
+            conn.execute(
+                "UPDATE messages SET migration_status = 'queued', updated_at = ? WHERE id = ?",
+                (now, row["id"]),
+            )
+    return {"ok": True, "batch_id": batch_id, "batch_code": code, "queued": len(ready), "skipped": skipped}
+
+
+def dry_run(db: Database, batch_id: int) -> dict[str, Any]:
+    with db.connect() as conn:
+        batch = conn.execute("SELECT * FROM migration_batches WHERE id = ?", (batch_id,)).fetchone()
+        if not batch:
+            return {"ok": False, "error": "Batch not found."}
+        rows = conn.execute(
+            """
+            SELECT o.id, o.message_id, o.metadata_notes AS folder_path, o.operation_status, m.subject
+            FROM migration_operations o
+            JOIN messages m ON m.id = o.message_id
+            WHERE o.batch_id = ?
+            ORDER BY o.id LIMIT 40
+            """,
+            (batch_id,),
+        ).fetchall()
+        conn.execute(
+            "UPDATE migration_batches SET is_dry_run = 1, status = 'approved', updated_at = ? WHERE id = ?",
+            (utc_now(), batch_id),
+        )
+    return {
+        "ok": True,
+        "batch_id": batch_id,
+        "status": "dry_run",
+        "preview": [dict(row) for row in rows],
+        "note": "Nothing was moved. Run the batch to file these messages.",
+    }
+
+
+def run_batch(db: Database, batch_id: int, source_store: str, dest_store: str) -> dict[str, Any]:
+    source_store = source_store.strip()
+    dest_store = dest_store.strip() or source_store
+    if not source_store:
+        return {"ok": False, "error": "Select the source mailbox in Settings first."}
+    try:
+        from backend.outlook_client import file_messages
+    except ImportError:
+        return {"ok": False, "error": "Replace backend/outlook_client.py. This copy cannot file mail."}
+    with db.connect() as conn:
+        pending = conn.execute(
+            """
+            SELECT o.id, o.message_id, o.source_message_id, o.metadata_notes AS folder_path, m.subject
+            FROM migration_operations o
+            JOIN messages m ON m.id = o.message_id
+            WHERE o.batch_id = ? AND o.operation_status IN ('pending', 'failed')
+            ORDER BY o.id LIMIT ?
+            """,
+            (batch_id, _MIGRATE_LIMIT),
+        ).fetchall()
+    if not pending:
+        return {"ok": True, "batch_id": batch_id, "moved": 0, "failed": 0, "note": "No pending messages in this batch."}
+    groups: dict[str, list[Any]] = {}
+    for row in pending:
+        groups.setdefault(row["folder_path"] or "", []).append(row)
+    moved = 0
+    failed = 0
+    now = utc_now()
+    errors: list[str] = []
+    for folder_path, rows in groups.items():
+        if not folder_path:
+            failed += len(rows)
+            errors.append("A queued message has no folder path.")
+            continue
+        result = file_messages(source_store, dest_store, folder_path, [row["source_message_id"] for row in rows])
+        by_source = {str(item.get("source_entry_id") or ""): item for item in result.get("results") or []}
+        with db.connect() as conn:
+            if not result.get("ok"):
+                err = str(result.get("error") or "Outlook move failed.")
+                errors.append(err)
+                for row in rows:
+                    failed += 1
+                    conn.execute(
+                        """
+                        UPDATE migration_operations
+                        SET operation_status = 'failed', attempt_count = attempt_count + 1,
+                            last_error = ?, executed_at = ?
+                        WHERE id = ?
+                        """,
+                        (err, now, row["id"]),
+                    )
+                    conn.execute(
+                        "UPDATE messages SET migration_status = 'failed', updated_at = ? WHERE id = ?",
+                        (now, row["message_id"]),
+                    )
+                continue
+            for row in rows:
+                item = by_source.get(row["source_message_id"], {})
+                if item.get("ok"):
+                    moved += 1
+                    conn.execute(
+                        """
+                        UPDATE migration_operations
+                        SET operation_status = 'succeeded', destination_message_id = ?,
+                            attempt_count = attempt_count + 1, last_error = NULL,
+                            verification_status = 'pending', executed_at = ?
+                        WHERE id = ?
+                        """,
+                        (item.get("destination_entry_id") or "", now, row["id"]),
+                    )
+                    conn.execute(
+                        """
+                        UPDATE messages
+                        SET migration_status = 'migrated', destination_message_id = ?, updated_at = ?
+                        WHERE id = ?
+                        """,
+                        (item.get("destination_entry_id") or "", now, row["message_id"]),
+                    )
+                else:
+                    failed += 1
+                    err = str(item.get("error") or result.get("error") or "Move failed.")
+                    errors.append(err)
+                    conn.execute(
+                        """
+                        UPDATE migration_operations
+                        SET operation_status = 'failed', attempt_count = attempt_count + 1,
+                            last_error = ?, executed_at = ?
+                        WHERE id = ?
+                        """,
+                        (err, now, row["id"]),
+                    )
+                    conn.execute(
+                        "UPDATE messages SET migration_status = 'failed', updated_at = ? WHERE id = ?",
+                        (now, row["message_id"]),
+                    )
+    with db.connect() as conn:
+        totals = conn.execute(
+            """
+            SELECT
+                SUM(CASE WHEN operation_status = 'succeeded' THEN 1 ELSE 0 END) AS ok_n,
+                SUM(CASE WHEN operation_status = 'failed' THEN 1 ELSE 0 END) AS bad_n,
+                SUM(CASE WHEN operation_status IN ('pending', 'in_progress') THEN 1 ELSE 0 END) AS left_n
+            FROM migration_operations WHERE batch_id = ?
+            """,
+            (batch_id,),
+        ).fetchone()
+        left_n = int(totals["left_n"] or 0)
+        status = "completed" if left_n == 0 and int(totals["bad_n"] or 0) == 0 else (
+            "completed_with_errors" if left_n == 0 else "running"
+        )
+        conn.execute(
+            """
+            UPDATE migration_batches
+            SET is_dry_run = 0, status = ?, processed_messages = processed_messages + ?,
+                succeeded_messages = ?, failed_messages = ?, started_at = COALESCE(started_at, ?),
+                completed_at = CASE WHEN ? = 0 THEN ? ELSE NULL END, updated_at = ?
+            WHERE id = ?
+            """,
+            (status, moved + failed, int(totals["ok_n"] or 0), int(totals["bad_n"] or 0), now, left_n, now, now, batch_id),
+        )
+    return {"ok": failed == 0, "batch_id": batch_id, "moved": moved, "failed": failed, "errors": errors[:5]}
+
+
+def verify_batch(db: Database, batch_id: int, dest_store: str) -> dict[str, Any]:
+    dest_store = dest_store.strip()
+    if not dest_store:
+        return {"ok": False, "error": "Choose the destination mailbox before verification."}
+    try:
+        from backend.outlook_client import verify_saved_items
+    except ImportError:
+        return {"ok": False, "error": "Replace backend/outlook_client.py. This copy cannot verify moved mail."}
+    with db.connect() as conn:
+        rows = conn.execute(
+            """
+            SELECT o.id, o.destination_message_id, m.subject
+            FROM migration_operations o
+            JOIN messages m ON m.id = o.message_id
+            WHERE o.batch_id = ? AND o.operation_status = 'succeeded'
+              AND o.verification_status = 'pending'
+              AND o.destination_message_id IS NOT NULL AND o.destination_message_id != ''
+            ORDER BY o.id LIMIT 25
+            """,
+            (batch_id,),
+        ).fetchall()
+    if not rows:
+        return {"ok": True, "batch_id": batch_id, "verified": 0, "mismatched": 0, "note": "Nothing is waiting to be verified."}
+    checked = verify_saved_items(
+        dest_store,
+        [{"entry_id": row["destination_message_id"], "subject": row["subject"]} for row in rows],
+    )
+    if not checked.get("ok"):
+        return checked
+    by_id = {str(item.get("entry_id") or ""): item for item in checked.get("results") or []}
+    verified = mismatched = 0
+    now = utc_now()
+    with db.connect() as conn:
+        for row in rows:
+            item = by_id.get(row["destination_message_id"], {})
+            if item.get("ok") and item.get("subject_match"):
+                verified += 1
+                state, op, err = "passed", "verified", None
+            else:
+                mismatched += 1
+                state = "mismatch" if item.get("ok") else "failed"
+                op, err = "succeeded", str(item.get("error") or "Subject did not match.")
+            conn.execute(
+                """
+                UPDATE migration_operations
+                SET verification_status = ?, verified_at = ?, operation_status = ?, last_error = ?
+                WHERE id = ?
+                """,
+                (state, now, op, err, row["id"]),
+            )
+    return {"ok": mismatched == 0, "batch_id": batch_id, "verified": verified, "mismatched": mismatched}
+
+
+def export_manifest(db: Database, batch_id: int) -> dict[str, Any]:
+    with db.connect() as conn:
+        batch = conn.execute("SELECT * FROM migration_batches WHERE id = ?", (batch_id,)).fetchone()
+        if not batch:
+            return {"ok": False, "error": "Batch not found."}
+        ops = conn.execute(
+            """
+            SELECT o.operation_status, o.verification_status, o.metadata_notes AS folder_path,
+                   o.destination_message_id, o.last_error, m.subject, m.sender_address
+            FROM migration_operations o
+            JOIN messages m ON m.id = o.message_id
+            WHERE o.batch_id = ? ORDER BY o.id
+            """,
+            (batch_id,),
+        ).fetchall()
+    payload = {"batch": {key: batch[key] for key in batch.keys()}, "operations": [dict(row) for row in ops]}
+    export_dir = PROJECT_ROOT / "data" / "exports"
+    export_dir.mkdir(parents=True, exist_ok=True)
+    path = export_dir / f"migration-batch-{batch_id}.json"
+    path.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+    with db.connect() as conn:
+        conn.execute(
+            "UPDATE migration_batches SET manifest_path = ?, updated_at = ? WHERE id = ?",
+            (str(path), utc_now(), batch_id),
+        )
+    return {"ok": True, "filename": path.name, "payload": payload}
 
 
 class MailOpsHTTPServer(ThreadingHTTPServer):
@@ -303,6 +685,16 @@ class MailOpsRequestHandler(BaseHTTPRequestHandler):
                     {"ok": True, "data": get_handoff_status(self.server.db, self.server.config)},
                 )
                 return
+            if path == "/api/v1/migration/status":
+                self._send_json(
+                    HTTPStatus.OK,
+                    {"ok": True, "data": migration_status(self.server.db, self.server.config)},
+                )
+                return
+            if path == "/api/v1/migration/manifest":
+                batch_id = int(query_params.get("batch_id") or 0)
+                self._send_json(HTTPStatus.OK, {"ok": True, "data": export_manifest(self.server.db, batch_id)})
+                return
             if path == "/api/v1/settings":
                 self._send_json(HTTPStatus.OK, {"ok": True, "data": self.server.config})
                 return
@@ -466,6 +858,33 @@ class MailOpsRequestHandler(BaseHTTPRequestHandler):
                 self.server.db.reset_demo_data()
                 self._send_json(HTTPStatus.OK, {"ok": True, "data": self.server.db.get_system_status()})
                 return
+            if path == "/api/v1/migration/batch":
+                self._send_json(HTTPStatus.OK, {"ok": True, "data": build_batch(
+                    self.server.db,
+                    str(payload.get("source_store") or ""),
+                    str(payload.get("dest_store") or ""),
+                )})
+                return
+            if path == "/api/v1/migration/dry-run":
+                self._send_json(HTTPStatus.OK, {"ok": True, "data": dry_run(
+                    self.server.db, int(payload.get("batch_id") or 0)
+                )})
+                return
+            if path == "/api/v1/migration/run":
+                self._send_json(HTTPStatus.OK, {"ok": True, "data": run_batch(
+                    self.server.db,
+                    int(payload.get("batch_id") or 0),
+                    str(payload.get("source_store") or ""),
+                    str(payload.get("dest_store") or ""),
+                )})
+                return
+            if path == "/api/v1/migration/verify":
+                self._send_json(HTTPStatus.OK, {"ok": True, "data": verify_batch(
+                    self.server.db,
+                    int(payload.get("batch_id") or 0),
+                    str(payload.get("dest_store") or payload.get("source_store") or ""),
+                )})
+                return
             self._send_error_json(HTTPStatus.NOT_FOUND, "NOT_FOUND", f"Endpoint not implemented: {path}")
         except ValueError as exc:
             self._send_error_json(HTTPStatus.BAD_REQUEST, "INVALID_PAYLOAD", str(exc))
@@ -479,8 +898,12 @@ def run_server() -> None:
     logger = configure_logging(config)
     db = Database(resolve_project_path(config["database"]["path"]))
     db.initialize()
-
-    if config["mode"]["operating_mode"] == "demo" and db.get_system_status()["counts"]["messages"] == 0:
+    live_flag = PROJECT_ROOT / "data" / ".live_mode"
+    if config["mode"]["operating_mode"] != "demo":
+        live_flag.parent.mkdir(parents=True, exist_ok=True)
+        if not live_flag.exists():
+            live_flag.write_text("live_mode_enabled=1\n", encoding="utf-8")
+    elif db.get_system_status()["counts"]["messages"] == 0:
         logger.info("Empty database detected in demo mode. Seeding initial 500-message demo dataset...")
         db.seed_demo_dataset(message_count=500)
 
