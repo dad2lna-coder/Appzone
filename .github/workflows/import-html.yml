@@ -16,6 +16,7 @@ on:
 permissions:
   contents: write
   pull-requests: write
+  actions: write
 
 concurrency:
   group: import-html
@@ -83,6 +84,7 @@ jobs:
           fi
 
           failed=0
+          merged=0
           for html_file in "${html_files[@]}"; do
             git checkout main
             git reset --hard origin/main
@@ -163,8 +165,19 @@ jobs:
               continue
             fi
 
+            if gh pr merge "$pr_url" --squash --delete-branch; then
+              merged=1
+              echo "Merged $pr_url" >> "$GITHUB_STEP_SUMMARY"
+            else
+              echo "Auto-merge failed for $pr_url; left open for a manual merge." >> "$GITHUB_STEP_SUMMARY"
+            fi
+
             echo "Opened $pr_url for \`$html_file\` (\`apps/$slug\`)." >> "$GITHUB_STEP_SUMMARY"
           done
+
+          if [ "$merged" -eq 1 ]; then
+            gh workflow run pages.yml --ref main
+          fi
 
           if [ "$failed" -ne 0 ]; then
             exit 1

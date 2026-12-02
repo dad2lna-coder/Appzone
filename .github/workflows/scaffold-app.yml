@@ -18,6 +18,7 @@ permissions:
   contents: write
   pull-requests: write
   issues: write
+  actions: write
 
 concurrency:
   group: scaffold-app
@@ -100,6 +101,7 @@ jobs:
           fi
 
           failed=0
+          merged=0
           for idea in "${ideas[@]}"; do
             git checkout main
             git reset --hard origin/main
@@ -223,12 +225,29 @@ jobs:
               continue
             fi
 
+            merged_this=0
+            if gh pr merge "$pr_url" --squash --delete-branch; then
+              merged=1
+              merged_this=1
+              echo "Merged $pr_url" >> "$GITHUB_STEP_SUMMARY"
+            else
+              echo "Auto-merge failed for $pr_url; left open for a manual merge." >> "$GITHUB_STEP_SUMMARY"
+            fi
+
             echo "Opened $pr_url for \`$idea\` (\`apps/$slug\`)." >> "$GITHUB_STEP_SUMMARY"
             if [ "$EVENT_NAME" = "issues" ]; then
-              gh issue comment "$ISSUE_NUMBER" --body "Scaffold PR opened: $pr_url"
-              gh issue close "$ISSUE_NUMBER"
+              if [ "$merged_this" -eq 1 ]; then
+                gh issue comment "$ISSUE_NUMBER" --body "App added: $pr_url (merged; live on the hub in about a minute)"
+                gh issue close "$ISSUE_NUMBER"
+              else
+                gh issue comment "$ISSUE_NUMBER" --body "Scaffold PR opened but could not merge automatically: $pr_url"
+              fi
             fi
           done
+
+          if [ "$merged" -eq 1 ]; then
+            gh workflow run pages.yml --ref main
+          fi
 
           if [ "$failed" -ne 0 ]; then
             exit 1

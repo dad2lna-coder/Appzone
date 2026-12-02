@@ -10,7 +10,7 @@ Copy `ideas/IDEA-TEMPLATE.md`, fill in what you know, and save it in `ideas/inbo
 
 The workflow creates `apps/<slug>`, moves the idea to `ideas/processed/` in the same pull request, and opens a pull request named "feat(apps): scaffold <name>".
 
-Merge that pull request to publish the app at `/Appzone/<slug>/` and add it to the hub.
+The pull request merges itself and the app appears on the hub about a minute later.
 
 If the run fails, the Actions job summary says why (for example a duplicate name). Rename the idea's heading and add the file again.
 
