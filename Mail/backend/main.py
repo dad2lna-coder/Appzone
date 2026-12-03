@@ -598,6 +598,68 @@ def build_work_ai_export(db: Database) -> tuple[str, dict[str, Any]]:
     return buffer.getvalue(), summary
 
 
+_WORK_AI_HEADER = [
+    "sender", "sender_address", "subject", "received", "body_preview",
+    "has_attachment", "attachment_count", "folder_path",
+]
+
+
+def _work_ai_csv(rows: list[Any]) -> str:
+    buffer = io.StringIO()
+    writer = csv.writer(buffer)
+    writer.writerow(_WORK_AI_HEADER)
+    for row in rows:
+        writer.writerow([
+            row["sender"],
+            row["sender_address"],
+            row["subject"],
+            row["received"],
+            _snippet(row["body_preview"], 200),
+            row["has_attachment"],
+            row["attachment_count"],
+            row["folder_path"],
+        ])
+    return buffer.getvalue()
+
+
+def build_work_ai_parts(db: Database, rows_per_file: int = 40) -> dict[str, Any]:
+    """Write the mail table as separate small CSVs. No archive."""
+    per_file = min(200, max(10, int(rows_per_file or 40)))
+    with db.connect() as conn:
+        rows = _work_ai_query(conn)
+    summary = _work_ai_summary(rows)
+    part_count = max(1, (len(rows) + per_file - 1) // per_file) if rows else 0
+    export_dir = PROJECT_ROOT / "data" / "exports" / "work-ai-parts"
+    export_dir.mkdir(parents=True, exist_ok=True)
+    for old in export_dir.glob("work-ai-part-*.csv"):
+        old.unlink()
+    summary_text = json.dumps(summary, indent=2)
+    (export_dir / "work-ai-summary.json").write_text(summary_text, encoding="utf-8")
+    parts: list[dict[str, Any]] = []
+    for index in range(part_count):
+        start = index * per_file
+        chunk = rows[start:start + per_file]
+        name = f"work-ai-part-{index + 1:02d}.csv"
+        (export_dir / name).write_text(_work_ai_csv(chunk), encoding="utf-8-sig")
+        parts.append({
+            "file": name,
+            "href": f"/api/v1/export/work-ai-parts/{name}",
+            "from_row": start + 1,
+            "to_row": start + len(chunk),
+            "rows": len(chunk),
+        })
+    manifest = {
+        "message_count": len(rows),
+        "rows_per_file": per_file,
+        "part_count": part_count,
+        "folder": str(export_dir),
+        "summary_href": "/api/v1/export/work-ai-parts/work-ai-summary.json",
+        "parts": parts,
+    }
+    (export_dir / "manifest.json").write_text(json.dumps(manifest, indent=2), encoding="utf-8")
+    return manifest
+
+
 class MailOpsHTTPServer(ThreadingHTTPServer):
     allow_reuse_address = True
 
@@ -745,6 +807,34 @@ class MailOpsRequestHandler(BaseHTTPRequestHandler):
 
     def _handle_api_get(self, path: str, query_params: dict[str, str]) -> None:
         try:
+            if path == "/api/v1/export/work-ai-parts":
+                raw_rows = query_params.get("rows", "40")
+                try:
+                    per_file = int(raw_rows)
+                except ValueError:
+                    per_file = 40
+                manifest = build_work_ai_parts(self.server.db, per_file)
+                self._send_json(HTTPStatus.OK, {"ok": True, "data": manifest})
+                return
+            if path.startswith("/api/v1/export/work-ai-parts/"):
+                name = path.rsplit("/", 1)[-1]
+                allowed = name in {"manifest.json", "work-ai-summary.json"} or (
+                    name.startswith("work-ai-part-") and name.endswith(".csv") and name[13:-4].isdigit()
+                )
+                part_path = PROJECT_ROOT / "data" / "exports" / "work-ai-parts" / name
+                if not allowed or not part_path.is_file():
+                    self._send_error_json(HTTPStatus.NOT_FOUND, "NOT_FOUND", "That part is not written yet. Chop the table first.")
+                    return
+                body = part_path.read_bytes()
+                content_type = "application/json; charset=utf-8" if name.endswith(".json") else "text/csv; charset=utf-8"
+                self.send_response(HTTPStatus.OK)
+                self.send_header("Content-Type", content_type)
+                self.send_header("Content-Length", str(len(body)))
+                self.send_header("Content-Disposition", f'attachment; filename="{name}"')
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+                self.wfile.write(body)
+                return
             if path in ("/api/v1/export/work-ai.csv", "/api/v1/export/work-ai-summary.json"):
                 csv_text, summary = build_work_ai_export(self.server.db)
                 if path.endswith(".json"):

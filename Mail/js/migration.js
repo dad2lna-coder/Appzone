@@ -63,11 +63,12 @@ export async function renderMigration(container) {
         <h2 class="card-title">Migration Center</h2>
         <span class="badge ${status.live ? "badge--success" : "badge--warning"}">${status.live ? "Live" : "Demo"}</span>
       </div>
-      <p class="kpi-meta">Export the scanned mail as a table for the work AI: sender, subject, date, a short body, attachment yes/no, and the current folder path. The summary is the counts by folder, sender domain, and month.</p>
+      <p class="kpi-meta">The full table is too big for the work AI. Chop it into separate files of 40 messages. Feed the counts first, then one part at a time.</p>
       <div class="toolbar-actions" style="display:flex;flex-wrap:wrap;gap:8px;margin-bottom:12px;">
-        <a class="btn btn--primary" href="/api/v1/export/work-ai.csv">Download table</a>
+        <button id="mig-chop" class="btn btn--primary" type="button">Chop into small files</button>
         <a class="btn" href="/api/v1/export/work-ai-summary.json">Download counts</a>
       </div>
+      <div id="mig-parts"></div>
       <p id="mig-notice" class="kpi-meta">${esc(boxError || (boxes.length ? "Choose the shared mailbox from the Outlook folder list." : "Outlook returned no mailboxes. Open Classic Outlook, then refresh."))}</p>
       <div class="field" style="margin-top:12px;">
         <label for="mig-source">Source mailbox</label>
@@ -100,7 +101,24 @@ export async function renderMigration(container) {
 
   const noticeEl = container.querySelector("#mig-notice");
   const previewEl = container.querySelector("#mig-preview");
+  const partsEl = container.querySelector("#mig-parts");
   const batchId = latest ? latest.id : 0;
+
+  container.querySelector("#mig-chop").addEventListener("click", async () => {
+    partsEl.textContent = "Chopping the table...";
+    try {
+      const data = await apiJson("/api/v1/export/work-ai-parts?rows=40");
+      const parts = data.parts || [];
+      if (!parts.length) {
+        partsEl.textContent = "No scanned mail to export.";
+        return;
+      }
+      const links = parts.map((part) => `<a href="${esc(part.href)}">${esc(part.file)}</a> (${part.rows})`).join("<br>");
+      partsEl.innerHTML = `<p class="kpi-meta">${parts.length} files, 40 rows each. They are also in data/exports/work-ai-parts.</p>${links}`;
+    } catch (err) {
+      partsEl.textContent = err.message;
+    }
+  });
 
   function stores() {
     return {
