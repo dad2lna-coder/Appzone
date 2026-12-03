@@ -44,6 +44,7 @@ export function mountOutlookScanner(container, getSelectedStoreFn) {
     '        <option value="1000">1,000 (Initial Validation)</option>',
     '        <option value="5000" selected>5,000 (Fast Live Batch)</option>',
     '        <option value="25000">25,000 (Large Mailbox)</option>',
+    '        <option value="60000">60,000 (Whole Mailbox)</option>',
     '        <option value="0">Unlimited (50,000+ Full Inventory)</option>',
     '      </select>',
     '    </label>',

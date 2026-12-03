@@ -614,7 +614,7 @@ def _work_ai_csv(rows: list[Any]) -> str:
             row["sender_address"],
             row["subject"],
             row["received"],
-            _snippet(row["body_preview"], 200),
+            "" if str(row["body_preview"] or "").strip() == "[Live Outlook COM Metadata]" else _snippet(row["body_preview"], 200),
             row["has_attachment"],
             row["attachment_count"],
             row["folder_path"],

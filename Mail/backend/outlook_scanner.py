@@ -137,6 +137,16 @@ try {
     $PR_SENDER_SMTP  = "http://schemas.microsoft.com/mapi/proptag/0x5D01001F"
     $PR_INET_MSG_ID  = "http://schemas.microsoft.com/mapi/proptag/0x1035001F"
     $PR_HASATTACH    = "http://schemas.microsoft.com/mapi/proptag/0x0E1B000B"
+    $PR_PREVIEW      = "http://schemas.microsoft.com/mapi/proptag/0x3FD9001F"
+    $PR_PREVIEW_A    = "http://schemas.microsoft.com/mapi/proptag/0x3FD9001E"
+
+    function Clip-Preview($val) {
+        if ($null -eq $val) { return "" }
+        $text = ([string]$val) -replace "\s+", " "
+        $text = $text.Trim()
+        if ($text.Length -gt 500) { return $text.Substring(0, 500) }
+        return $text
+    }
 
     $globalScanned = 0
     $skippedFolders = 0
@@ -165,7 +175,7 @@ try {
             $extraCols = @(
                 "EntryID", "Subject", "SenderName", "ReceivedTime", "Size",
                 "UnRead", "MessageClass", "ConversationTopic", "Importance",
-                $PR_SENDER_NAME, $PR_SENDER_EMAIL, $PR_SENDER_SMTP, $PR_INET_MSG_ID, $PR_HASATTACH
+                $PR_SENDER_NAME, $PR_SENDER_EMAIL, $PR_SENDER_SMTP, $PR_INET_MSG_ID, $PR_HASATTACH, $PR_PREVIEW, $PR_PREVIEW_A
             )
             foreach ($col in $extraCols) {
                 try { [void]$table.Columns.Add($col) } catch {}
@@ -194,6 +204,8 @@ try {
             $iImp   = if ($colIdx.ContainsKey("importance")) { [int]$colIdx["importance"] } else { -1 }
             $iInet  = if ($colIdx.ContainsKey($PR_INET_MSG_ID.ToLowerInvariant())) { [int]$colIdx[$PR_INET_MSG_ID.ToLowerInvariant()] } else { -1 }
             $iAtt   = if ($colIdx.ContainsKey($PR_HASATTACH.ToLowerInvariant())) { [int]$colIdx[$PR_HASATTACH.ToLowerInvariant()] } else { -1 }
+            $iPrev  = if ($colIdx.ContainsKey($PR_PREVIEW.ToLowerInvariant())) { [int]$colIdx[$PR_PREVIEW.ToLowerInvariant()] } else { -1 }
+            $iPrevA = if ($colIdx.ContainsKey($PR_PREVIEW_A.ToLowerInvariant())) { [int]$colIdx[$PR_PREVIEW_A.ToLowerInvariant()] } else { -1 }
 
             $folderScanned = 0
             $lastRcv = ""
@@ -263,6 +275,8 @@ try {
                             $mcls = if ($iMcls -ge 0 -and ($cLo + $iMcls) -le $cHi -and $null -ne $rows[$r, ($cLo + $iMcls)]) { [string]$rows[$r, ($cLo + $iMcls)] } else { "IPM.Note" }
                             $topic = if ($iTopic -ge 0 -and ($cLo + $iTopic) -le $cHi -and $null -ne $rows[$r, ($cLo + $iTopic)]) { [string]$rows[$r, ($cLo + $iTopic)] } else { "" }
                             $inet = if ($iInet -ge 0 -and ($cLo + $iInet) -le $cHi -and $null -ne $rows[$r, ($cLo + $iInet)]) { [string]$rows[$r, ($cLo + $iInet)] } else { "" }
+                            $preview = if ($iPrev -ge 0 -and ($cLo + $iPrev) -le $cHi) { Clip-Preview $rows[$r, ($cLo + $iPrev)] } else { "" }
+                            if (-not $preview -and $iPrevA -ge 0 -and ($cLo + $iPrevA) -le $cHi) { $preview = Clip-Preview $rows[$r, ($cLo + $iPrevA)] }
 
                             [void]$batch.Add(@{
                                 entry_id = $eid
@@ -277,6 +291,7 @@ try {
                                 conversation_topic = $topic
                                 internet_message_id = $inet
                                 importance = $impStr
+                                body_preview = $preview
                             })
                             $folderScanned++
                             $globalScanned++
@@ -315,11 +330,14 @@ try {
                         $mcls = if ($iMcls -ge 0 -and $iMcls -lt $vals.Length -and $null -ne $vals[$iMcls]) { [string]$vals[$iMcls] } else { "IPM.Note" }
                         $topic = if ($iTopic -ge 0 -and $iTopic -lt $vals.Length -and $null -ne $vals[$iTopic]) { [string]$vals[$iTopic] } else { "" }
                         $inet = if ($iInet -ge 0 -and $iInet -lt $vals.Length -and $null -ne $vals[$iInet]) { [string]$vals[$iInet] } else { "" }
+                        $preview = if ($iPrev -ge 0 -and $iPrev -lt $vals.Length) { Clip-Preview $vals[$iPrev] } else { "" }
+                        if (-not $preview -and $iPrevA -ge 0 -and $iPrevA -lt $vals.Length) { $preview = Clip-Preview $vals[$iPrevA] }
 
                         [void]$batch.Add(@{
                             entry_id = $eid; subject = $subj; sender_name = $sname; sender_email = $finalEmail
                             received_time = $rcv; size_bytes = $szVal; unread = $unreadVal; has_attachments = $attachVal
                             message_class = $mcls; conversation_topic = $topic; internet_message_id = $inet; importance = $impStr
+                            body_preview = $preview
                         })
                         $taken++
                         $folderScanned++
@@ -592,7 +610,22 @@ def _insert_batch(
         if not eid:
             continue
         inet = str(it.get("internet_message_id") or "").strip()
+        preview = " ".join(str(it.get("body_preview") or "").split())[:500]
         if eid in existing_eids or (inet and inet in existing_inets):
+            if preview and "body_preview" in col_map:
+                conn.execute(
+                    """
+                    UPDATE messages
+                    SET body_preview = ?, updated_at = ?
+                    WHERE source_message_id = ?
+                      AND (
+                            body_preview IS NULL
+                            OR TRIM(body_preview) = ''
+                            OR body_preview = '[Live Outlook COM Metadata]'
+                      )
+                    """,
+                    (preview, now, eid),
+                )
             skp += 1
             continue
 
@@ -637,7 +670,7 @@ def _insert_batch(
                 "folder_path": fpath,
                 "source_folder_path": fpath,
                 "message_class": str(it.get("message_class") or "IPM.Note"),
-                "body_preview": "[Live Outlook COM Metadata]",
+                "body_preview": preview,
                 "is_demo": 0,
                 "indexed_at": now,
                 "created_at": now,
