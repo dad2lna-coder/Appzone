@@ -623,8 +623,8 @@ def _work_ai_csv(rows: list[Any]) -> str:
 
 
 def build_work_ai_parts(db: Database, rows_per_file: int = 1000) -> dict[str, Any]:
-    """Write the mail table as separate CSVs. Default 1,000 rows, capped at 5,000."""
-    per_file = min(5000, max(100, int(rows_per_file or 1000)))
+    """Write the mail table as separate CSVs. Default 1,000 rows, capped at 15,000."""
+    per_file = min(15000, max(100, int(rows_per_file or 1000)))
     with db.connect() as conn:
         rows = _work_ai_query(conn)
     summary = _work_ai_summary(rows)

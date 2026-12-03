@@ -66,7 +66,7 @@ export async function renderMigration(container) {
       <p class="kpi-meta">50,000 messages will not fit in one file. This writes separate CSVs, 1,000 messages each, about 50 files. Raise or lower the number before you chop.</p>
       <div class="field" style="margin-top:12px;max-width:220px;">
         <label for="mig-rows">Rows per file</label>
-        <input id="mig-rows" type="number" min="100" max="5000" step="100" value="1000" />
+        <input id="mig-rows" type="number" min="100" max="15000" step="100" value="1000" />
       </div>
       <div class="toolbar-actions" style="display:flex;flex-wrap:wrap;gap:8px;margin-bottom:12px;">
         <button id="mig-chop" class="btn btn--primary" type="button">Chop into files</button>
@@ -110,7 +110,7 @@ export async function renderMigration(container) {
 
   container.querySelector("#mig-chop").addEventListener("click", async () => {
     const raw = Number(container.querySelector("#mig-rows").value);
-    const rows = Math.min(5000, Math.max(100, raw || 1000));
+    const rows = Math.min(15000, Math.max(100, raw || 1000));
     partsEl.textContent = "Writing files of " + rows + " rows...";
     try {
       const data = await apiJson("/api/v1/export/work-ai-parts?rows=" + rows);
