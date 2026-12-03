@@ -60,6 +60,20 @@ export async function renderMigration(container) {
   container.innerHTML = `
     <div class="card" style="margin-bottom:16px;">
       <div class="card-header">
+        <h2 class="card-title">Your mailbox</h2>
+      </div>
+      <p class="kpi-meta">One click moves every message in your mailbox whose subject contains this text to Deleted Items. It does not open the shared mailbox. Empty Deleted Items yourself in Outlook.</p>
+      <div class="field" style="margin-top:12px;">
+        <label for="trash-subject">Subject contains</label>
+        <input id="trash-subject" type="text" placeholder="daily count" maxlength="180" />
+      </div>
+      <div class="toolbar-actions" style="display:flex;flex-wrap:wrap;gap:8px;">
+        <button id="trash-go" class="btn btn--primary" type="button">Trash them</button>
+      </div>
+      <p id="trash-notice" class="kpi-meta" style="margin-top:12px;"></p>
+    </div>
+    <div class="card" style="margin-bottom:16px;">
+      <div class="card-header">
         <h2 class="card-title">Migration Center</h2>
         <span class="badge ${status.live ? "badge--success" : "badge--warning"}">${status.live ? "Live" : "Demo"}</span>
       </div>
@@ -106,7 +120,27 @@ export async function renderMigration(container) {
   const noticeEl = container.querySelector("#mig-notice");
   const previewEl = container.querySelector("#mig-preview");
   const partsEl = container.querySelector("#mig-parts");
+  const trashNotice = container.querySelector("#trash-notice");
   const batchId = latest ? latest.id : 0;
+
+  container.querySelector("#trash-go").addEventListener("click", async () => {
+    const subject = container.querySelector("#trash-subject").value.trim();
+    if (subject.length < 4) {
+      trashNotice.textContent = "Type at least 4 characters of the subject.";
+      return;
+    }
+    trashNotice.textContent = "Moving matching mail in your mailbox to Deleted Items. Five thousand of them can take a few minutes.";
+    try {
+      const data = await apiJson("/api/v1/outlook/trash", {
+        method: "POST",
+        body: JSON.stringify({ subject }),
+      });
+      if (data.ok === false) throw new Error(data.error || "Outlook did not trash the mail.");
+      trashNotice.textContent = "Moved " + data.trashed + " to Deleted Items in " + (data.mailbox || "your mailbox") + ". Failed " + (data.failed || 0) + ".";
+    } catch (err) {
+      trashNotice.textContent = err.message;
+    }
+  });
 
   container.querySelector("#mig-chop").addEventListener("click", async () => {
     const raw = Number(container.querySelector("#mig-rows").value);

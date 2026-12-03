@@ -1102,6 +1102,85 @@ def create_in_open_folder(folder_name: str) -> dict[str, Any]:
     return res
 
 
+def trash_my_subject(subject: str) -> dict[str, Any]:
+    """Move every message in the user's own mailbox whose subject contains this text to Deleted Items."""
+    needle = " ".join(str(subject or "").split())
+    if len(needle) < 4:
+        return {"ok": False, "error": "Type at least 4 characters of the subject."}
+    ps = r"""
+    $needle = ([string]$Params.subject).Trim()
+    if ($needle.Length -lt 4) { throw "Type at least 4 characters of the subject." }
+    $store = $ns.DefaultStore
+    $storeId = [string]$store.StoreID
+    $deletedId = ""
+    try { $deletedId = [string]$store.GetDefaultFolder(3).EntryID } catch {}
+    $like = $needle.ToLower().Replace("'", "''")
+    $filter = "@SQL=""urn:schemas:httpmail:subject"" LIKE '%$like%'"
+    $ids = New-Object System.Collections.ArrayList
+    function Collect-Mail($folder, $depth) {
+        if ($depth -gt 8) { return }
+        $isMail = $false
+        try { $isMail = ([int]$folder.DefaultItemType -eq 0) } catch {}
+        $fid = ""
+        try { $fid = [string]$folder.EntryID } catch {}
+        if ($isMail -and -not ($fid -and $fid -eq $deletedId)) {
+            try {
+                $hits = $folder.Items.Restrict($filter)
+                $count = [int]$hits.Count
+                for ($n = 1; $n -le $count; $n++) {
+                    try {
+                        $item = $hits.Item($n)
+                        if ([int]$item.Class -ne 43) { continue }
+                        [void]$ids.Add([string]$item.EntryID)
+                    } catch {}
+                }
+            } catch {}
+        }
+        try {
+            $childCount = [int]$folder.Folders.Count
+            for ($i = 1; $i -le $childCount; $i++) {
+                Collect-Mail ($folder.Folders.Item($i)) ($depth + 1)
+            }
+        } catch {}
+    }
+    Collect-Mail ($store.GetRootFolder()) 0
+    $trashed = 0
+    $failed = 0
+    $lastError = ""
+    $samples = New-Object System.Collections.ArrayList
+    foreach ($id in $ids) {
+        try {
+            $item = $ns.GetItemFromID([string]$id, $storeId)
+            $sample = ""
+            try { $sample = [string]$item.Subject } catch {}
+            $item.Delete()
+            $trashed++
+            if ($samples.Count -lt 5 -and $sample) { [void]$samples.Add($sample) }
+        } catch {
+            $failed++
+            $lastError = $_.Exception.Message
+        }
+    }
+    if ($ids.Count -eq 0) { throw "No mail in your mailbox has that subject." }
+    if ($trashed -eq 0) { throw "Outlook refused to move them to Deleted Items. $lastError" }
+    Emit-MailOpsJson @{
+        ok = $true
+        matched = $ids.Count
+        trashed = $trashed
+        failed = $failed
+        mailbox = [string]$store.DisplayName
+        samples = @($samples)
+    }
+"""
+    res = _run_ps_file(ps, {"subject": needle}, timeout=900)
+    if res.get("ok"):
+        res["samples"] = res.get("samples") if isinstance(res.get("samples"), list) else []
+        _log_action(f"trash subject={needle!r} trashed={res.get('trashed')} failed={res.get('failed')}")
+    else:
+        _log_action(f"trash failed subject={needle!r} error={res.get('error')}")
+    return res
+
+
 def handle_api_get(path: str) -> tuple[int, dict[str, Any]] | None:
     clean = path.split("?", 1)[0].rstrip("/")
     if clean == "/api/v1/outlook/status":
@@ -1113,6 +1192,8 @@ def handle_api_get(path: str) -> tuple[int, dict[str, Any]] | None:
 
 def handle_api_post(path: str, payload: dict[str, Any]) -> tuple[int, dict[str, Any]] | None:
     clean = path.split("?", 1)[0].rstrip("/")
+    if clean == "/api/v1/outlook/trash":
+        return 200, trash_my_subject(str((payload or {}).get("subject") or ""))
     if clean == "/api/v1/outlook/connect":
         return 200, connect_and_list_stores()
     if clean == "/api/v1/outlook/config":
