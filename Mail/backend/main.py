@@ -622,9 +622,9 @@ def _work_ai_csv(rows: list[Any]) -> str:
     return buffer.getvalue()
 
 
-def build_work_ai_parts(db: Database, rows_per_file: int = 40) -> dict[str, Any]:
-    """Write the mail table as separate small CSVs. No archive."""
-    per_file = min(200, max(10, int(rows_per_file or 40)))
+def build_work_ai_parts(db: Database, rows_per_file: int = 1000) -> dict[str, Any]:
+    """Write the mail table as separate CSVs. Default 1,000 rows, capped at 5,000."""
+    per_file = min(5000, max(100, int(rows_per_file or 1000)))
     with db.connect() as conn:
         rows = _work_ai_query(conn)
     summary = _work_ai_summary(rows)
@@ -808,11 +808,11 @@ class MailOpsRequestHandler(BaseHTTPRequestHandler):
     def _handle_api_get(self, path: str, query_params: dict[str, str]) -> None:
         try:
             if path == "/api/v1/export/work-ai-parts":
-                raw_rows = query_params.get("rows", "40")
+                raw_rows = query_params.get("rows", "1000")
                 try:
                     per_file = int(raw_rows)
                 except ValueError:
-                    per_file = 40
+                    per_file = 1000
                 manifest = build_work_ai_parts(self.server.db, per_file)
                 self._send_json(HTTPStatus.OK, {"ok": True, "data": manifest})
                 return

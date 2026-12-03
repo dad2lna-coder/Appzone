@@ -63,9 +63,13 @@ export async function renderMigration(container) {
         <h2 class="card-title">Migration Center</h2>
         <span class="badge ${status.live ? "badge--success" : "badge--warning"}">${status.live ? "Live" : "Demo"}</span>
       </div>
-      <p class="kpi-meta">The full table is too big for the work AI. Chop it into separate files of 40 messages. Feed the counts first, then one part at a time.</p>
+      <p class="kpi-meta">50,000 messages will not fit in one file. This writes separate CSVs, 1,000 messages each, about 50 files. Raise or lower the number before you chop.</p>
+      <div class="field" style="margin-top:12px;max-width:220px;">
+        <label for="mig-rows">Rows per file</label>
+        <input id="mig-rows" type="number" min="100" max="5000" step="100" value="1000" />
+      </div>
       <div class="toolbar-actions" style="display:flex;flex-wrap:wrap;gap:8px;margin-bottom:12px;">
-        <button id="mig-chop" class="btn btn--primary" type="button">Chop into small files</button>
+        <button id="mig-chop" class="btn btn--primary" type="button">Chop into files</button>
         <a class="btn" href="/api/v1/export/work-ai-summary.json">Download counts</a>
       </div>
       <div id="mig-parts"></div>
@@ -105,16 +109,18 @@ export async function renderMigration(container) {
   const batchId = latest ? latest.id : 0;
 
   container.querySelector("#mig-chop").addEventListener("click", async () => {
-    partsEl.textContent = "Chopping the table...";
+    const raw = Number(container.querySelector("#mig-rows").value);
+    const rows = Math.min(5000, Math.max(100, raw || 1000));
+    partsEl.textContent = "Writing files of " + rows + " rows...";
     try {
-      const data = await apiJson("/api/v1/export/work-ai-parts?rows=40");
+      const data = await apiJson("/api/v1/export/work-ai-parts?rows=" + rows);
       const parts = data.parts || [];
       if (!parts.length) {
         partsEl.textContent = "No scanned mail to export.";
         return;
       }
       const links = parts.map((part) => `<a href="${esc(part.href)}">${esc(part.file)}</a> (${part.rows})`).join("<br>");
-      partsEl.innerHTML = `<p class="kpi-meta">${parts.length} files, 40 rows each. They are also in data/exports/work-ai-parts.</p>${links}`;
+      partsEl.innerHTML = `<p class="kpi-meta">${parts.length} files, ${rows} rows each. Also in data/exports/work-ai-parts.</p>${links}`;
     } catch (err) {
       partsEl.textContent = err.message;
     }
