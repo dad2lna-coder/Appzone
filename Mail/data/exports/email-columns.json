@@ -24,82 +24,550 @@
   ],
   "columns": [
     {
-      "error": "Operation aborted (Exception from HRESULT: 0x80004004 (E_ABORT))",
-      "property": "DAV:href",
-      "heading": "DAV:href",
+      "error": "",
+      "property": "0",
+      "heading": "Application",
+      "value": "Microsoft.Office.Interop.Outlook.ApplicationClass"
+    },
+    {
+      "error": "",
+      "property": "0",
+      "heading": "Class",
+      "value": "43"
+    },
+    {
+      "error": "",
+      "property": "0",
+      "heading": "Session",
+      "value": "System.__ComObject"
+    },
+    {
+      "error": "",
+      "property": "0",
+      "heading": "Parent",
+      "value": "System.__ComObject"
+    },
+    {
+      "error": "",
+      "property": "0",
+      "heading": "Actions",
+      "value": "System.__ComObject System.__ComObject System.__ComObject System.__ComObject"
+    },
+    {
+      "error": "",
+      "property": "0",
+      "heading": "Attachments",
+      "value": "System.__ComObject"
+    },
+    {
+      "error": "",
+      "property": "1",
+      "heading": "BillingInformation",
       "value": ""
     },
     {
-      "error": "Operation aborted (Exception from HRESULT: 0x80004004 (E_ABORT))",
-      "property": "urn:schemas:httpmail:fromname",
-      "heading": "From",
+      "error": "",
+      "property": "1",
+      "heading": "Body",
       "value": ""
     },
     {
-      "error": "Operation aborted (Exception from HRESULT: 0x80004004 (E_ABORT))",
-      "property": "http://schemas.microsoft.com/mapi/id/{00020328-0000-0000-C000-000000000046}/8ff00003",
-      "heading": "Size",
-      "value": ""
-    },
-    {
-      "error": "Operation aborted (Exception from HRESULT: 0x80004004 (E_ABORT))",
-      "property": "urn:schemas:httpmail:importance",
-      "heading": "Importance",
-      "value": ""
-    },
-    {
-      "error": "Operation aborted (Exception from HRESULT: 0x80004004 (E_ABORT))",
-      "property": "http://schemas.microsoft.com/mapi/id/{00062008-0000-0000-C000-000000000046}/8503000b",
-      "heading": "Reminder",
-      "value": ""
-    },
-    {
-      "error": "Operation aborted (Exception from HRESULT: 0x80004004 (E_ABORT))",
-      "property": "http://schemas.microsoft.com/mapi/proptag/0x0fff0102",
-      "heading": "Icon",
-      "value": ""
-    },
-    {
-      "error": "Operation aborted (Exception from HRESULT: 0x80004004 (E_ABORT))",
-      "property": "urn:schemas:httpmail:hasattachment",
-      "heading": "Attachment",
-      "value": ""
-    },
-    {
-      "error": "Operation aborted (Exception from HRESULT: 0x80004004 (E_ABORT))",
-      "property": "urn:schemas:httpmail:subject",
-      "heading": "Subject",
-      "value": ""
-    },
-    {
-      "error": "Operation aborted (Exception from HRESULT: 0x80004004 (E_ABORT))",
-      "property": "urn:schemas:httpmail:datereceived",
-      "heading": "Received",
-      "value": ""
-    },
-    {
-      "error": "Operation aborted (Exception from HRESULT: 0x80004004 (E_ABORT))",
-      "property": "urn:schemas-microsoft-com:office:office#Keywords",
+      "error": "",
+      "property": "1",
       "heading": "Categories",
       "value": ""
     },
     {
-      "error": "Operation aborted (Exception from HRESULT: 0x80004004 (E_ABORT))",
-      "property": "urn:schemas-microsoft-com:office:outlook#at-me-flag",
-      "heading": "Mention",
+      "error": "",
+      "property": "1",
+      "heading": "Companies",
       "value": ""
     },
     {
-      "error": "Operation aborted (Exception from HRESULT: 0x80004004 (E_ABORT))",
-      "property": "http://schemas.microsoft.com/mapi/proptag/0x10900003",
-      "heading": "Flag Status",
+      "error": "",
+      "property": "0",
+      "heading": "ConversationIndex",
+      "value": "0101DD835F1A27E4636001CD0B409DBB9729943C4891B74D17A9A0"
+    },
+    {
+      "error": "",
+      "property": "1",
+      "heading": "ConversationTopic",
+      "value": "Newly Promoted LTSOs"
+    },
+    {
+      "error": "",
+      "property": "5",
+      "heading": "CreationTime",
+      "value": "12/04/2026 10:50:39"
+    },
+    {
+      "error": "",
+      "property": "0",
+      "heading": "EntryID",
+      "value": "000000009A75AB85A8D0274D86CC774A470BF5F10700232B9B0CB5220443886F73E14EB783DB00000016A827000098C0FEF4CC8F364D8A87F3B2AEF4ACC500059E690C420000"
+    },
+    {
+      "error": "",
+      "property": "0",
+      "heading": "FormDescription",
+      "value": "System.__ComObject"
+    },
+    {
+      "error": "",
+      "property": "0",
+      "heading": "GetInspector",
+      "value": "System.__ComObject"
+    },
+    {
+      "error": "",
+      "property": "3",
+      "heading": "Importance",
+      "value": "1"
+    },
+    {
+      "error": "",
+      "property": "5",
+      "heading": "LastModificationTime",
+      "value": "12/04/2026 10:50:39"
+    },
+    {
+      "error": "",
+      "property": "1",
+      "heading": "MessageClass",
+      "value": "IPM.Note"
+    },
+    {
+      "error": "",
+      "property": "1",
+      "heading": "Mileage",
       "value": ""
+    },
+    {
+      "error": "",
+      "property": "6",
+      "heading": "NoAging",
+      "value": "False"
+    },
+    {
+      "error": "",
+      "property": "3",
+      "heading": "OutlookInternalVersion",
+      "value": "0"
+    },
+    {
+      "error": "",
+      "property": "1",
+      "heading": "OutlookVersion",
+      "value": ""
+    },
+    {
+      "error": "",
+      "property": "0",
+      "heading": "Saved",
+      "value": "True"
+    },
+    {
+      "error": "",
+      "property": "3",
+      "heading": "Sensitivity",
+      "value": "0"
+    },
+    {
+      "error": "",
+      "property": "3",
+      "heading": "Size",
+      "value": "83197"
+    },
+    {
+      "error": "",
+      "property": "1",
+      "heading": "Subject",
+      "value": "RE: Newly Promoted LTSOs"
+    },
+    {
+      "error": "",
+      "property": "0",
+      "heading": "UnRead",
+      "value": "True"
+    },
+    {
+      "error": "",
+      "property": "0",
+      "heading": "UserProperties",
+      "value": ""
+    },
+    {
+      "error": "",
+      "property": "6",
+      "heading": "AlternateRecipientAllowed",
+      "value": "True"
+    },
+    {
+      "error": "",
+      "property": "6",
+      "heading": "AutoForwarded",
+      "value": "False"
+    },
+    {
+      "error": "",
+      "property": "1",
+      "heading": "BCC",
+      "value": ""
+    },
+    {
+      "error": "",
+      "property": "1",
+      "heading": "CC",
+      "value": ""
+    },
+    {
+      "error": "",
+      "property": "0",
+      "heading": "DeferredDeliveryTime",
+      "value": "01/01/4501 00:00:00"
+    },
+    {
+      "error": "",
+      "property": "6",
+      "heading": "DeleteAfterSubmit",
+      "value": "False"
+    },
+    {
+      "error": "",
+      "property": "0",
+      "heading": "ExpiryTime",
+      "value": "01/01/4501 00:00:00"
+    },
+    {
+      "error": "",
+      "property": "1",
+      "heading": "FlagRequest",
+      "value": ""
+    },
+    {
+      "error": "",
+      "property": "0",
+      "heading": "HTMLBody",
+      "value": ""
+    },
+    {
+      "error": "",
+      "property": "6",
+      "heading": "OriginatorDeliveryReportRequested",
+      "value": "False"
+    },
+    {
+      "error": "",
+      "property": "6",
+      "heading": "ReadReceiptRequested",
+      "value": "False"
+    },
+    {
+      "error": "",
+      "property": "0",
+      "heading": "ReceivedByEntryID",
+      "value": "\u0000\u0000\ua7dc\uc840\u42c0\u1a10\ub9b4\b\u2f2b\u82e1\u0001\u0000\u0000\u0000\u4f2f\u453d\u4358\u4148\u474e\u4c45\u4241\u2f53\u554f\u453d\u4358\u4148\u474e\u2045\u4441\u494d\u494e\u5453\u4152\u4954\u4556\u4720\u4f52\u5055\u2820\u5946\u4944\u4f42\u4648\u3332\u5053\u4c44\u2954\u432f\u3d4e\u4552\u4943\u4950\u4e45\u5354\u432f\u3d4e\u4130\u4436\u3944\u3632\u3332\u3734\u4534\u4645\u4139\u3146\u4232\u3435\u4445\u3543\u4632\u3137\u4d2d\u4f4f\u4552\u202c\u414a\u454d"
+    },
+    {
+      "error": "",
+      "property": "1",
+      "heading": "ReceivedByName",
+      "value": ""
+    },
+    {
+      "error": "",
+      "property": "0",
+      "heading": "ReceivedOnBehalfOfEntryID",
+      "value": "\u0000\u0000\ua7dc\uc840\u42c0\u1a10\ub9b4\b\u2f2b\u82e1\u0001\u0000\u0000\u0000\u4f2f\u453d\u4358\u4148\u474e\u4c45\u4241\u2f53\u554f\u453d\u4358\u4148\u474e\u2045\u4441\u494d\u494e\u5453\u4152\u4954\u4556\u4720\u4f52\u5055\u2820\u5946\u4944\u4f42\u4648\u3332\u5053\u4c44\u2954\u432f\u3d4e\u4552\u4943\u4950\u4e45\u5354\u432f\u3d4e\u4130\u4436\u3944\u3632\u3332\u3734\u4534\u4645\u4139\u3146\u4232\u3435\u4445\u3543\u4632\u3137\u4d2d\u4f4f\u4552\u202c\u414a\u454d"
+    },
+    {
+      "error": "",
+      "property": "1",
+      "heading": "ReceivedOnBehalfOfName",
+      "value": ""
+    },
+    {
+      "error": "",
+      "property": "5",
+      "heading": "ReceivedTime",
+      "value": "12/04/2026 10:50:39"
+    },
+    {
+      "error": "",
+      "property": "6",
+      "heading": "RecipientReassignmentProhibited",
+      "value": "False"
+    },
+    {
+      "error": "",
+      "property": "0",
+      "heading": "Recipients",
+      "value": ""
+    },
+    {
+      "error": "",
+      "property": "6",
+      "heading": "ReminderOverrideDefault",
+      "value": "False"
+    },
+    {
+      "error": "",
+      "property": "6",
+      "heading": "ReminderPlaySound",
+      "value": "False"
+    },
+    {
+      "error": "",
+      "property": "6",
+      "heading": "ReminderSet",
+      "value": "False"
+    },
+    {
+      "error": "",
+      "property": "1",
+      "heading": "ReminderSoundFile",
+      "value": ""
+    },
+    {
+      "error": "",
+      "property": "0",
+      "heading": "ReminderTime",
+      "value": "01/01/4501 00:00:00"
+    },
+    {
+      "error": "",
+      "property": "3",
+      "heading": "RemoteStatus",
+      "value": "0"
+    },
+    {
+      "error": "",
+      "property": "1",
+      "heading": "ReplyRecipientNames",
+      "value": ""
+    },
+    {
+      "error": "",
+      "property": "0",
+      "heading": "ReplyRecipients",
+      "value": ""
+    },
+    {
+      "error": "",
+      "property": "0",
+      "heading": "SaveSentMessageFolder",
+      "value": "System.__ComObject"
+    },
+    {
+      "error": "",
+      "property": "1",
+      "heading": "SenderName",
+      "value": ""
+    },
+    {
+      "error": "",
+      "property": "0",
+      "heading": "Sent",
+      "value": "True"
+    },
+    {
+      "error": "",
+      "property": "5",
+      "heading": "SentOn",
+      "value": "12/04/2026 10:50:36"
+    },
+    {
+      "error": "",
+      "property": "1",
+      "heading": "SentOnBehalfOfName",
+      "value": ""
+    },
+    {
+      "error": "",
+      "property": "0",
+      "heading": "Submitted",
+      "value": "False"
+    },
+    {
+      "error": "",
+      "property": "1",
+      "heading": "To",
+      "value": ""
+    },
+    {
+      "error": "",
+      "property": "0",
+      "heading": "VotingOptions",
+      "value": ""
+    },
+    {
+      "error": "",
+      "property": "1",
+      "heading": "VotingResponse",
+      "value": ""
+    },
+    {
+      "error": "",
+      "property": "0",
+      "heading": "ItemProperties",
+      "value": "System.__ComObject System.__ComObject System.__ComObject System.__ComObject System.__ComObject System.__ComObject System.__ComObject System.__ComObject System.__ComObject System.__"
+    },
+    {
+      "error": "",
+      "property": "0",
+      "heading": "BodyFormat",
+      "value": "2"
+    },
+    {
+      "error": "",
+      "property": "0",
+      "heading": "DownloadState",
+      "value": "1"
+    },
+    {
+      "error": "",
+      "property": "3",
+      "heading": "InternetCodepage",
+      "value": "20127"
+    },
+    {
+      "error": "",
+      "property": "3",
+      "heading": "MarkForDownload",
+      "value": "0"
+    },
+    {
+      "error": "",
+      "property": "0",
+      "heading": "IsConflict",
+      "value": "False"
+    },
+    {
+      "error": "",
+      "property": "0",
+      "heading": "AutoResolvedWinner",
+      "value": "False"
+    },
+    {
+      "error": "",
+      "property": "0",
+      "heading": "Conflicts",
+      "value": ""
+    },
+    {
+      "error": "",
+      "property": "1",
+      "heading": "SenderEmailAddress",
+      "value": ""
+    },
+    {
+      "error": "",
+      "property": "1",
+      "heading": "SenderEmailType",
+      "value": "EX"
+    },
+    {
+      "error": "",
+      "property": "0",
+      "heading": "Permission",
+      "value": "0"
+    },
+    {
+      "error": "",
+      "property": "0",
+      "heading": "PermissionService",
+      "value": "0"
+    },
+    {
+      "error": "",
+      "property": "0",
+      "heading": "PropertyAccessor",
+      "value": ""
+    },
+    {
+      "error": "",
+      "property": "0",
+      "heading": "SendUsingAccount",
+      "value": "System.__ComObject"
+    },
+    {
+      "error": "",
+      "property": "0",
+      "heading": "TaskSubject",
+      "value": "RE: Newly Promoted LTSOs"
+    },
+    {
+      "error": "",
+      "property": "0",
+      "heading": "TaskDueDate",
+      "value": "01/01/4501 00:00:00"
+    },
+    {
+      "error": "",
+      "property": "0",
+      "heading": "TaskStartDate",
+      "value": "01/01/4501 00:00:00"
+    },
+    {
+      "error": "",
+      "property": "0",
+      "heading": "TaskCompletedDate",
+      "value": "01/01/4501 00:00:00"
+    },
+    {
+      "error": "",
+      "property": "0",
+      "heading": "ToDoTaskOrdinal",
+      "value": "01/01/4501 00:00:00"
+    },
+    {
+      "error": "",
+      "property": "0",
+      "heading": "IsMarkedAsTask",
+      "value": "False"
+    },
+    {
+      "error": "",
+      "property": "0",
+      "heading": "ConversationID",
+      "value": "27E4636001CD0B409DBB9729943C4891"
+    },
+    {
+      "error": "",
+      "property": "0",
+      "heading": "Sender",
+      "value": "System.__ComObject"
+    },
+    {
+      "error": "",
+      "property": "0",
+      "heading": "PermissionTemplateGuid",
+      "value": ""
+    },
+    {
+      "error": "",
+      "property": "0",
+      "heading": "RTFBody",
+      "value": ""
+    },
+    {
+      "error": "",
+      "property": "0",
+      "heading": "RetentionPolicyName",
+      "value": ""
+    },
+    {
+      "error": "",
+      "property": "0",
+      "heading": "RetentionExpirationDate",
+      "value": "01/01/4501 00:00:00"
     }
   ],
-  "sample_subject": "TSA Pay Code With Comments Tracking",
+  "sample_subject": "RE: Newly Promoted LTSOs",
   "store_name": "James.R.Moore@tsa.dhs.gov",
   "table_error": "",
   "ok": true,
   "folder": "\\\\James.R.Moore@tsa.dhs.gov\\Inbox",
-  "column_count": 12
+  "column_count": 90
 }
