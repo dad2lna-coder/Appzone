@@ -1194,6 +1194,99 @@ def trash_my_subject(subject: str) -> dict[str, Any]:
     return res
 
 
+def map_mail_columns(store_name: str) -> dict[str, Any]:
+    """Read one message and report the Outlook fields Access shows, plus the table columns the scan can see."""
+    if not str(store_name or "").strip():
+        return {"ok": False, "error": "Select a mailbox first."}
+    ps = r"""
+    function Clip($val) {
+        if ($null -eq $val) { return "" }
+        $text = ([string]$val) -replace "\s+", " "
+        $text = $text.Trim()
+        if ($text.Length -gt 180) { return $text.Substring(0, 180) }
+        return $text
+    }
+    $targetName = [string]$Params.store_name
+    $store = $null
+    foreach ($candidate in $ns.Stores) {
+        if ([string]$candidate.DisplayName -eq $targetName) { $store = $candidate; break }
+    }
+    if ($null -eq $store) { throw "Outlook store not found: $targetName" }
+    $inbox = $null
+    try { $inbox = $store.GetDefaultFolder(6) } catch { $inbox = $null }
+    if ($null -eq $inbox) {
+        $root = $store.GetRootFolder()
+        for ($i = 1; $i -le [int]$root.Folders.Count; $i++) {
+            $child = $root.Folders.Item($i)
+            if ([string]$child.Name -eq "Inbox") { $inbox = $child; break }
+        }
+    }
+    if ($null -eq $inbox) { throw "That mailbox has no Inbox." }
+    $item = $null
+    $items = $inbox.Items
+    try { $items.Sort("[ReceivedTime]", $true) } catch {}
+    $limit = [Math]::Min(40, [int]$items.Count)
+    for ($n = 1; $n -le $limit; $n++) {
+        try {
+            $candidate = $items.Item($n)
+            if ([int]$candidate.Class -eq 43) { $item = $candidate; break }
+        } catch {}
+    }
+    if ($null -eq $item) { throw "Inbox has no mail item to sample." }
+
+    $tableColumns = New-Object System.Collections.ArrayList
+    $added = New-Object System.Collections.ArrayList
+    $rejected = New-Object System.Collections.ArrayList
+    try {
+        $table = $inbox.GetTable()
+        foreach ($col in @("EntryID","Subject","SenderName","SenderEmailAddress","ReceivedTime","Size","UnRead","MessageClass","ConversationTopic","Importance","To","CC","Body")) {
+            try { [void]$table.Columns.Add($col); [void]$added.Add($col) } catch { [void]$rejected.Add($col) }
+        }
+        for ($i = 1; $i -le [int]$table.Columns.Count; $i++) {
+            try { [void]$tableColumns.Add([string]$table.Columns.Item($i).Name) } catch {}
+        }
+    } catch {}
+
+    $smtp = ""
+    try { $smtp = [string]$item.PropertyAccessor.GetProperty("http://schemas.microsoft.com/mapi/proptag/0x5D01001F") } catch {}
+    $attachCount = 0
+    try { $attachCount = [int]$item.Attachments.Count } catch {}
+    $fields = @(
+        @{ access = "Subject"; outlook = "Subject"; db_column = "subject"; sample = (Clip $item.Subject) },
+        @{ access = "Sender Name"; outlook = "SenderName"; db_column = "sender_name"; sample = (Clip $item.SenderName) },
+        @{ access = "From"; outlook = "SenderEmailAddress"; db_column = "sender_address"; sample = (Clip $item.SenderEmailAddress) },
+        @{ access = "From SMTP"; outlook = "PidTagSenderSmtpAddress"; db_column = "sender_address"; sample = (Clip $smtp) },
+        @{ access = "To"; outlook = "To"; db_column = ""; sample = (Clip $item.To) },
+        @{ access = "CC"; outlook = "CC"; db_column = ""; sample = (Clip $item.CC) },
+        @{ access = "Received"; outlook = "ReceivedTime"; db_column = "received_datetime"; sample = (Clip $item.ReceivedTime) },
+        @{ access = "Message Size"; outlook = "Size"; db_column = "size_bytes"; sample = (Clip $item.Size) },
+        @{ access = "Contents"; outlook = "Body"; db_column = "body_preview"; sample = (Clip $item.Body) },
+        @{ access = "Importance"; outlook = "Importance"; db_column = "importance"; sample = (Clip $item.Importance) },
+        @{ access = "Normalized Subject"; outlook = "ConversationTopic"; db_column = "conversation_topic"; sample = (Clip $item.ConversationTopic) },
+        @{ access = "Content Unread"; outlook = "UnRead"; db_column = "is_read"; sample = (Clip $item.UnRead) },
+        @{ access = "Has Attachments"; outlook = "Attachments.Count"; db_column = "has_attachments"; sample = (Clip $attachCount) }
+    )
+    foreach ($field in $fields) { $field.has_value = [bool]$field.sample }
+    Emit-MailOpsJson @{
+        ok = $true
+        store_name = $targetName
+        folder = [string]$inbox.FolderPath
+        sample_subject = (Clip $item.Subject)
+        fields = $fields
+        table_columns = @($tableColumns)
+        columns_added = @($added)
+        columns_rejected = @($rejected)
+    }
+"""
+    res = _run_ps_file(ps, {"store_name": store_name.strip()}, timeout=60)
+    if res.get("ok"):
+        res["fields"] = res.get("fields") if isinstance(res.get("fields"), list) else []
+        export_dir = DATA_DIR / "exports"
+        export_dir.mkdir(parents=True, exist_ok=True)
+        (export_dir / "column-map.json").write_text(json.dumps(res, indent=2), encoding="utf-8")
+    return res
+
+
 def handle_api_get(path: str) -> tuple[int, dict[str, Any]] | None:
     clean = path.split("?", 1)[0].rstrip("/")
     if clean == "/api/v1/outlook/status":
@@ -1205,6 +1298,8 @@ def handle_api_get(path: str) -> tuple[int, dict[str, Any]] | None:
 
 def handle_api_post(path: str, payload: dict[str, Any]) -> tuple[int, dict[str, Any]] | None:
     clean = path.split("?", 1)[0].rstrip("/")
+    if clean == "/api/v1/outlook/columns":
+        return 200, map_mail_columns(str((payload or {}).get("store_name") or ""))
     if clean == "/api/v1/outlook/trash":
         return 200, trash_my_subject(str((payload or {}).get("subject") or ""))
     if clean == "/api/v1/outlook/connect":

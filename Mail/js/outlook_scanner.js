@@ -14,6 +14,13 @@ function fmt(v) {
   return Number(v ?? 0).toLocaleString();
 }
 
+function esc(v) {
+  return String(v ?? "")
+    .replace(/&/g, "&")
+    .replace(/</g, "<")
+    .replace(/>/g, ">");
+}
+
 export function mountOutlookScanner(container, getSelectedStoreFn) {
   if (!container) return;
 
@@ -59,7 +66,7 @@ export function mountOutlookScanner(container, getSelectedStoreFn) {
     '  </div>',
     '  <div style="display:flex;flex-wrap:wrap;gap:8px;margin-bottom:12px;">',
     '    <button id="ol-scan-start" class="btn btn-primary">Start Read-Only Inventory Scan</button>',
-    '    <button id="ol-scan-structure" class="btn">Get folder structure</button>',
+    '    <button id="ol-scan-structure" class="btn">Map columns</button>',
     '    <button id="ol-scan-pause" class="btn">Pause &amp; Save Checkpoint</button>',
     '    <button id="ol-scan-reset" class="btn">Reset Checkpoints</button>',
     '    <button id="ol-scan-purge" class="btn" style="border-color:#dc2626;color:#991b1b;">Clear Demo Data (Live Mode)</button>',
@@ -166,21 +173,20 @@ export function mountOutlookScanner(container, getSelectedStoreFn) {
       return;
     }
     errEl.textContent = "";
-    structureEl.textContent = "Reading folder structure from " + storeName + "...";
+    structureEl.textContent = "Reading one message from " + storeName + "...";
     try {
-      const res = await apiJson("/api/v1/outlook/folders", {
+      const res = await apiJson("/api/v1/outlook/columns", {
         method: "POST",
-        body: JSON.stringify({ store_name: storeName, max_depth: 12 })
+        body: JSON.stringify({ store_name: storeName })
       });
-      if (res.ok === false) throw new Error(res.error || "Outlook did not return folders");
-      const folders = res.folders || [];
-      const lines = folders.map((folder) => {
-        const pad = "  ".repeat(Number(folder.depth) || 0);
-        return pad + (folder.path || folder.name) + "  (" + fmt(folder.item_count) + ")";
-      });
-      const blob = new Blob([lines.join("\n")], { type: "text/plain" });
-      const url = URL.createObjectURL(blob);
-      structureEl.innerHTML = '<p style="margin:0 0 8px 0;">' + folders.length + ' folders. Also saved as data/exports/folder-structure.json. <a id="ol-structure-dl" href="' + url + '" download="folder-structure.txt">Download list</a></p><pre style="max-height:320px;overflow:auto;margin:0;white-space:pre-wrap;">' + lines.map((line) => line.replace(/&/g, "&").replace(/</g, "<")).join("\n") + "</pre>";
+      if (res.ok === false) throw new Error(res.error || "Outlook did not return columns");
+      const fields = res.fields || [];
+      const rows = fields.map((field) => {
+        const sample = String(field.sample || "");
+        return "<tr><td>" + esc(field.access) + "</td><td>" + esc(field.outlook) + "</td><td>" + esc(field.db_column || "not stored") + "</td><td>" + (sample ? esc(sample) : "<em>empty</em>") + "</td></tr>";
+      }).join("");
+      const rejected = (res.columns_rejected || []).join(", ") || "none";
+      structureEl.innerHTML = "<p>Sample: " + esc(res.sample_subject || "") + ". Saved as data/exports/column-map.json. Table rejected: " + esc(rejected) + ".</p><table style=\"width:100%;border-collapse:collapse;\"><thead><tr><th>Access</th><th>Outlook</th><th>Our column</th><th>Sample</th></tr></thead><tbody>" + rows + "</tbody></table>";
     } catch (e) {
       structureEl.textContent = e.message;
     }
