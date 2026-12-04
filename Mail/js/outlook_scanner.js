@@ -175,7 +175,7 @@ export function mountOutlookScanner(container, getSelectedStoreFn) {
     }
     errEl.textContent = "";
     const folderName = (container.querySelector("#ol-ask-folder").value || "Inbox").trim();
-    structureEl.textContent = "Reading Access columns in " + folderName + "...";
+    structureEl.textContent = "Asking Outlook what one email exposes...";
     try {
       const res = await apiJson("/api/v1/outlook/columns", {
         method: "POST",
@@ -184,8 +184,8 @@ export function mountOutlookScanner(container, getSelectedStoreFn) {
       if (res.ok === false) throw new Error(res.error || "Outlook did not return columns");
       const columns = res.columns || [];
       const rows = columns.map((col) => "<tr><td>" + esc(col.heading) + "</td><td>" + esc(col.property) + "</td><td>" + esc(col.value || "") + "</td><td>" + esc(col.error || "") + "</td></tr>").join("");
-      structureEl.innerHTML = "<p>" + columns.length + " Access columns in " + esc(res.folder || folderName) + ". Sample: " + esc(res.sample_subject || "") + ". Saved as data/exports/email-columns.json.</p>"
-        + "<table style=\"width:100%;border-collapse:collapse;\"><thead><tr><th>Column</th><th>Property</th><th>Value</th><th>Error</th></tr></thead><tbody>" + rows + "</tbody></table>";
+      structureEl.innerHTML = "<p>" + columns.length + " properties Outlook exposed on one email in " + esc(res.folder || folderName) + ". Sample: " + esc(res.sample_subject || "") + ". Saved as data/exports/email-columns.json.</p>"
+        + "<table style=\"width:100%;border-collapse:collapse;\"><thead><tr><th>Property</th><th>Type</th><th>Value</th><th>Error</th></tr></thead><tbody>" + rows + "</tbody></table>";
     } catch (e) {
       structureEl.textContent = e.message;
     }

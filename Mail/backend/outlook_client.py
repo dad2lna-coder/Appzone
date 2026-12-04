@@ -1243,55 +1243,33 @@ def map_mail_columns(store_name: str, folder_name: str = "Inbox") -> dict[str, A
     if ($null -eq $item) { throw "That folder has no mail item to sample." }
 
     $columns = New-Object System.Collections.ArrayList
-    foreach ($pair in @(
-        @("Importance", "http://schemas.microsoft.com/mapi/proptag/0x00170003"),
-        @("Icon", "http://schemas.microsoft.com/mapi/proptag/0x10800003"),
-        @("Priority", "http://schemas.microsoft.com/mapi/proptag/0x00260003"),
-        @("Subject", "urn:schemas:httpmail:subject"),
-        @("From", "urn:schemas:httpmail:fromname"),
-        @("Message To Me", "http://schemas.microsoft.com/mapi/proptag/0x0057000B"),
-        @("Message CC to Me", "http://schemas.microsoft.com/mapi/proptag/0x0058000B"),
-        @("Sender Name", "urn:schemas:httpmail:sendername"),
-        @("CC", "urn:schemas:httpmail:displaycc"),
-        @("To", "urn:schemas:httpmail:displayto"),
-        @("Received", "urn:schemas:httpmail:datereceived"),
-        @("Message Size", "http://schemas.microsoft.com/mapi/proptag/0x0E080003"),
-        @("Contents", "urn:schemas:httpmail:textdescription"),
-        @("Created", "http://schemas.microsoft.com/mapi/proptag/0x30070040"),
-        @("Modified", "http://schemas.microsoft.com/mapi/proptag/0x30080040"),
-        @("Subject Prefix", "http://schemas.microsoft.com/mapi/proptag/0x003D001F"),
-        @("Has Attachments", "urn:schemas:httpmail:hasattachment"),
-        @("Normalized Subject", "http://schemas.microsoft.com/mapi/proptag/0x0E1D001F"),
-        @("Object Type", "http://schemas.microsoft.com/mapi/proptag/0x0FFE0003"),
-        @("Content Unread", "urn:schemas:httpmail:unread")
-    )) {
-        [void]$columns.Add(@{ heading = $pair[0]; property = $pair[1]; value = ""; error = "" })
-    }
-    $tableColumns = New-Object System.Collections.ArrayList
     $viewError = ""
-    $tableError = ""
-    foreach ($col in $columns) {
-        $prop = [string]$col.property
-        if (-not $prop) { continue }
-        try {
-            $one = $inbox.GetTable()
-            [void]$one.Columns.Add($prop)
-            $oneRow = $one.GetNextRow()
-            $oneVals = $oneRow.GetValues()
-            $found = ""
-            for ($i = 0; $i -lt $oneVals.Length; $i++) {
-                $name = ""
-                try { $name = [string]$one.Columns.Item($i + 1).Name } catch {}
-                if ($name -and $name.ToLowerInvariant() -eq $prop.ToLowerInvariant()) {
-                    $found = Clip $oneVals[$i]
-                    break
-                }
-            }
-            if ($found) { $col.value = $found } else { $col.error = "Outlook listed the column but did not return a value." }
-        } catch {
-            $col.error = $_.Exception.Message
+    try {
+        foreach ($p in $item.ItemProperties) {
+            $name = ""
+            $type = ""
+            $value = ""
+            $readError = ""
+            try { $name = [string]$p.Name } catch {}
+            try { $type = [string]$p.Type } catch {}
+            try { $value = Clip $p.Value } catch { $readError = $_.Exception.Message }
+            [void]$columns.Add(@{ heading = $name; property = $type; value = $value; error = $readError })
         }
+    } catch {
+        $viewError = $_.Exception.Message
     }
+    try {
+        foreach ($p in $item.UserProperties) {
+            $name = ""
+            $value = ""
+            $readError = ""
+            try { $name = "User:" + [string]$p.Name } catch { $name = "User" }
+            try { $value = Clip $p.Value } catch { $readError = $_.Exception.Message }
+            [void]$columns.Add(@{ heading = $name; property = "user"; value = $value; error = $readError })
+        }
+    } catch {}
+    $tableColumns = New-Object System.Collections.ArrayList
+    $tableError = ""
     try {
         $table = $inbox.GetTable()
         $row = $table.GetNextRow()
