@@ -148,22 +148,15 @@ try {
         if ($text.Length -gt 500) { return $text.Substring(0, 500) }
         return $text
     }
-    function Needs-Open([string]$email, [string]$preview) {
-        if (-not $email -or $email -notmatch '@') { return $true }
-        if (-not $preview) { return $true }
-        if ($preview -match '^\d{1,4}[/-]\d{1,2}[/-]\d{2,4}') { return $true }
-        return $false
-    }
     function Complete-Item([string]$eid, [string]$sname, [string]$semail, [string]$preview) {
-        if (-not (Needs-Open $semail $preview)) {
-            return @{ sender_name = $sname; sender_email = $semail; body_preview = $preview }
-        }
         $item = $null
         try { $item = $ns.GetItemFromID($eid, $storeId) } catch { $item = $null }
         if ($null -eq $item) {
             return @{ sender_name = $sname; sender_email = $semail; body_preview = $preview }
         }
-        try { if (-not $sname) { $sname = [string]$item.SenderName } } catch {}
+        $fromName = ""
+        try { $fromName = [string]$item.SenderName } catch {}
+        if ($fromName) { $sname = $fromName }
         $candidate = ""
         try { $candidate = [string]$item.SenderEmailAddress } catch {}
         if ($candidate -match '@') { $semail = $candidate }
@@ -182,7 +175,7 @@ try {
         }
         $body = ""
         try { $body = Clip-Preview ([string]$item.Body) } catch {}
-        if ($body -and $body -notmatch '^\d{1,4}[/-]\d{1,2}[/-]\d{2,4}([ T].*)?$') { $preview = $body }
+        if ($body) { $preview = $body }
         return @{ sender_name = $sname; sender_email = $semail; body_preview = $preview }
     }
 
@@ -693,10 +686,18 @@ def _insert_batch(
                 conn.execute(
                     """
                     UPDATE messages SET sender_name = ?, updated_at = ?
-                    WHERE source_message_id = ? AND (sender_name IS NULL OR TRIM(sender_name) = '')
+                    WHERE source_message_id = ?
                     """,
                     (sname, now, eid),
                 )
+                if "sender_address" in col_map:
+                    conn.execute(
+                        """
+                        UPDATE messages SET sender_address = ''
+                        WHERE source_message_id = ? AND LOWER(sender_address) = 'unknown'
+                        """,
+                        (eid,),
+                    )
             if preview and not _clock_only(preview) and "body_preview" in col_map:
                 conn.execute(
                     """
