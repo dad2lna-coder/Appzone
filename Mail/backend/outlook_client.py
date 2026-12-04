@@ -1254,15 +1254,32 @@ def map_mail_columns(store_name: str) -> dict[str, Any]:
                 if ($propNode) { $prop = [string]$propNode.InnerText }
                 if (-not $prop) { try { $prop = [string]$node.GetAttribute("prop") } catch {} }
                 if (-not $heading) { $heading = $prop }
-                $value = ""
-                $readError = ""
-                if ($prop) {
-                    try { $value = Clip ($item.PropertyAccessor.GetProperty($prop)) } catch { $readError = $_.Exception.Message }
-                }
-                [void]$columns.Add(@{ heading = $heading; property = $prop; value = $value; error = $readError })
+                [void]$columns.Add(@{ heading = $heading; property = $prop; value = ""; error = "" })
             }
         }
     } catch { $viewError = $_.Exception.Message }
+    foreach ($col in $columns) {
+        $prop = [string]$col.property
+        if (-not $prop) { continue }
+        try {
+            $one = $inbox.GetTable()
+            [void]$one.Columns.Add($prop)
+            $oneRow = $one.GetNextRow()
+            $oneVals = $oneRow.GetValues()
+            $found = ""
+            for ($i = 0; $i -lt $oneVals.Length; $i++) {
+                $name = ""
+                try { $name = [string]$one.Columns.Item($i + 1).Name } catch {}
+                if ($name -and $name.ToLowerInvariant() -eq $prop.ToLowerInvariant()) {
+                    $found = Clip $oneVals[$i]
+                    break
+                }
+            }
+            if ($found) { $col.value = $found } else { $col.error = "Outlook listed the column but did not return a value." }
+        } catch {
+            $col.error = $_.Exception.Message
+        }
+    }
     try {
         $table = $inbox.GetTable()
         $row = $table.GetNextRow()
