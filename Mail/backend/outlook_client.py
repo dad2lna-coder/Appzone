@@ -1194,8 +1194,8 @@ def trash_my_subject(subject: str) -> dict[str, Any]:
     return res
 
 
-def map_mail_columns(store_name: str) -> dict[str, Any]:
-    """Read one message and report the Outlook fields Access shows, plus the table columns the scan can see."""
+def map_mail_columns(store_name: str, folder_name: str = "Inbox") -> dict[str, Any]:
+    """Read the Access mail columns from one folder inside the mailbox, not the store root."""
     if not str(store_name or "").strip():
         return {"ok": False, "error": "Select a mailbox first."}
     ps = r"""
@@ -1207,21 +1207,29 @@ def map_mail_columns(store_name: str) -> dict[str, Any]:
         return $text
     }
     $targetName = [string]$Params.store_name
+    $wantFolder = [string]$Params.folder_name
+    if (-not $wantFolder) { $wantFolder = "Inbox" }
     $store = $null
     foreach ($candidate in $ns.Stores) {
         if ([string]$candidate.DisplayName -eq $targetName) { $store = $candidate; break }
     }
     if ($null -eq $store) { throw "Outlook store not found: $targetName" }
-    $inbox = $null
-    try { $inbox = $store.GetDefaultFolder(6) } catch { $inbox = $null }
-    if ($null -eq $inbox) {
-        $root = $store.GetRootFolder()
-        for ($i = 1; $i -le [int]$root.Folders.Count; $i++) {
-            $child = $root.Folders.Item($i)
-            if ([string]$child.Name -eq "Inbox") { $inbox = $child; break }
-        }
+    $script:inbox = $null
+    function Find-MailFolder($folder, $depth) {
+        if ($null -ne $script:inbox -or $depth -gt 6) { return }
+        try {
+            $count = [int]$folder.Folders.Count
+            for ($i = 1; $i -le $count; $i++) {
+                $child = $folder.Folders.Item($i)
+                if ([string]$child.Name -eq $wantFolder) { $script:inbox = $child; return }
+                Find-MailFolder $child ($depth + 1)
+                if ($null -ne $script:inbox) { return }
+            }
+        } catch {}
     }
-    if ($null -eq $inbox) { throw "That mailbox has no Inbox." }
+    Find-MailFolder ($store.GetRootFolder()) 0
+    if ($null -eq $script:inbox) { throw "No folder named $wantFolder inside that mailbox." }
+    $inbox = $script:inbox
     $item = $null
     $items = $inbox.Items
     try { $items.Sort("[ReceivedTime]", $true) } catch {}
@@ -1232,32 +1240,36 @@ def map_mail_columns(store_name: str) -> dict[str, Any]:
             if ([int]$candidate.Class -eq 43) { $item = $candidate; break }
         } catch {}
     }
-    if ($null -eq $item) { throw "Inbox has no mail item to sample." }
+    if ($null -eq $item) { throw "That folder has no mail item to sample." }
 
     $columns = New-Object System.Collections.ArrayList
+    foreach ($pair in @(
+        @("Importance", "http://schemas.microsoft.com/mapi/proptag/0x00170003"),
+        @("Icon", "http://schemas.microsoft.com/mapi/proptag/0x10800003"),
+        @("Priority", "http://schemas.microsoft.com/mapi/proptag/0x00260003"),
+        @("Subject", "urn:schemas:httpmail:subject"),
+        @("From", "urn:schemas:httpmail:fromname"),
+        @("Message To Me", "http://schemas.microsoft.com/mapi/proptag/0x0057000B"),
+        @("Message CC to Me", "http://schemas.microsoft.com/mapi/proptag/0x0058000B"),
+        @("Sender Name", "urn:schemas:httpmail:sendername"),
+        @("CC", "urn:schemas:httpmail:displaycc"),
+        @("To", "urn:schemas:httpmail:displayto"),
+        @("Received", "urn:schemas:httpmail:datereceived"),
+        @("Message Size", "http://schemas.microsoft.com/mapi/proptag/0x0E080003"),
+        @("Contents", "urn:schemas:httpmail:textdescription"),
+        @("Created", "http://schemas.microsoft.com/mapi/proptag/0x30070040"),
+        @("Modified", "http://schemas.microsoft.com/mapi/proptag/0x30080040"),
+        @("Subject Prefix", "http://schemas.microsoft.com/mapi/proptag/0x003D001F"),
+        @("Has Attachments", "urn:schemas:httpmail:hasattachment"),
+        @("Normalized Subject", "http://schemas.microsoft.com/mapi/proptag/0x0E1D001F"),
+        @("Object Type", "http://schemas.microsoft.com/mapi/proptag/0x0FFE0003"),
+        @("Content Unread", "urn:schemas:httpmail:unread")
+    )) {
+        [void]$columns.Add(@{ heading = $pair[0]; property = $pair[1]; value = ""; error = "" })
+    }
     $tableColumns = New-Object System.Collections.ArrayList
     $viewError = ""
     $tableError = ""
-    try {
-        $xmlText = ""
-        try { $xmlText = [string]$inbox.CurrentView.XML } catch { $viewError = $_.Exception.Message }
-        if ($xmlText) {
-            $doc = New-Object System.Xml.XmlDocument
-            $doc.LoadXml($xmlText)
-            $nodes = $doc.SelectNodes("//*[local-name()='column']")
-            foreach ($node in $nodes) {
-                $heading = ""
-                $prop = ""
-                $headingNode = $node.SelectSingleNode("*[local-name()='heading']")
-                $propNode = $node.SelectSingleNode("*[local-name()='prop']")
-                if ($headingNode) { $heading = [string]$headingNode.InnerText }
-                if ($propNode) { $prop = [string]$propNode.InnerText }
-                if (-not $prop) { try { $prop = [string]$node.GetAttribute("prop") } catch {} }
-                if (-not $heading) { $heading = $prop }
-                [void]$columns.Add(@{ heading = $heading; property = $prop; value = ""; error = "" })
-            }
-        }
-    } catch { $viewError = $_.Exception.Message }
     foreach ($col in $columns) {
         $prop = [string]$col.property
         if (-not $prop) { continue }
@@ -1302,7 +1314,7 @@ def map_mail_columns(store_name: str) -> dict[str, Any]:
         table_error = $tableError
     }
 """
-    res = _run_ps_file(ps, {"store_name": store_name.strip()}, timeout=60)
+    res = _run_ps_file(ps, {"store_name": store_name.strip(), "folder_name": (folder_name or "Inbox").strip() or "Inbox"}, timeout=90)
     if res.get("ok"):
         res["columns"] = res.get("columns") if isinstance(res.get("columns"), list) else []
         export_dir = DATA_DIR / "exports"
@@ -1323,7 +1335,10 @@ def handle_api_get(path: str) -> tuple[int, dict[str, Any]] | None:
 def handle_api_post(path: str, payload: dict[str, Any]) -> tuple[int, dict[str, Any]] | None:
     clean = path.split("?", 1)[0].rstrip("/")
     if clean == "/api/v1/outlook/columns":
-        return 200, map_mail_columns(str((payload or {}).get("store_name") or ""))
+        return 200, map_mail_columns(
+            str((payload or {}).get("store_name") or ""),
+            str((payload or {}).get("folder_name") or "Inbox"),
+        )
     if clean == "/api/v1/outlook/trash":
         return 200, trash_my_subject(str((payload or {}).get("subject") or ""))
     if clean == "/api/v1/outlook/connect":
