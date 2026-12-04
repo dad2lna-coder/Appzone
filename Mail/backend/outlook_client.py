@@ -1234,26 +1234,37 @@ def map_mail_columns(store_name: str) -> dict[str, Any]:
     }
     if ($null -eq $item) { throw "Inbox has no mail item to sample." }
 
+    $columns = New-Object System.Collections.ArrayList
     $tableColumns = New-Object System.Collections.ArrayList
-    $added = New-Object System.Collections.ArrayList
-    $rejected = New-Object System.Collections.ArrayList
+    $viewError = ""
     $tableError = ""
     try {
-        $table = $inbox.GetTable()
-        foreach ($col in @(
-            "EntryID", "Subject", "SenderName", "SenderEmailAddress", "SentOnBehalfOfName",
-            "ReceivedTime", "CreationTime", "LastModificationTime", "Size", "UnRead",
-            "MessageClass", "ConversationTopic", "ConversationIndex", "Importance", "To", "CC",
-            "urn:schemas:httpmail:from", "urn:schemas:httpmail:fromname", "urn:schemas:httpmail:sendername",
-            "urn:schemas:httpmail:textdescription", "urn:schemas:httpmail:datereceived",
-            "http://schemas.microsoft.com/mapi/proptag/0x0C1A001F",
-            "http://schemas.microsoft.com/mapi/proptag/0x0C1F001F",
-            "http://schemas.microsoft.com/mapi/proptag/0x5D01001F",
-            "http://schemas.microsoft.com/mapi/proptag/0x0037001F",
-            "http://schemas.microsoft.com/mapi/proptag/0x0E1D001F"
-        )) {
-            try { [void]$table.Columns.Add($col); [void]$added.Add($col) } catch { [void]$rejected.Add($col) }
+        $xmlText = ""
+        try { $xmlText = [string]$inbox.CurrentView.XML } catch { $viewError = $_.Exception.Message }
+        if ($xmlText) {
+            $doc = New-Object System.Xml.XmlDocument
+            $doc.LoadXml($xmlText)
+            $nodes = $doc.SelectNodes("//*[local-name()='column']")
+            foreach ($node in $nodes) {
+                $heading = ""
+                $prop = ""
+                $headingNode = $node.SelectSingleNode("*[local-name()='heading']")
+                $propNode = $node.SelectSingleNode("*[local-name()='prop']")
+                if ($headingNode) { $heading = [string]$headingNode.InnerText }
+                if ($propNode) { $prop = [string]$propNode.InnerText }
+                if (-not $prop) { try { $prop = [string]$node.GetAttribute("prop") } catch {} }
+                if (-not $heading) { $heading = $prop }
+                $value = ""
+                $readError = ""
+                if ($prop) {
+                    try { $value = Clip ($item.PropertyAccessor.GetProperty($prop)) } catch { $readError = $_.Exception.Message }
+                }
+                [void]$columns.Add(@{ heading = $heading; property = $prop; value = $value; error = $readError })
+            }
         }
+    } catch { $viewError = $_.Exception.Message }
+    try {
+        $table = $inbox.GetTable()
         $row = $table.GetNextRow()
         $vals = $row.GetValues()
         for ($i = 0; $i -lt $vals.Length; $i++) {
@@ -1262,42 +1273,21 @@ def map_mail_columns(store_name: str) -> dict[str, Any]:
             [void]$tableColumns.Add(@{ column = $name; sample = (Clip $vals[$i]) })
         }
     } catch { $tableError = $_.Exception.Message }
-
-    $smtp = ""
-    try { $smtp = [string]$item.PropertyAccessor.GetProperty("http://schemas.microsoft.com/mapi/proptag/0x5D01001F") } catch {}
-    $attachCount = 0
-    try { $attachCount = [int]$item.Attachments.Count } catch {}
-    $fields = @(
-        @{ access = "Subject"; outlook = "Subject"; db_column = "subject"; sample = (Clip $item.Subject) },
-        @{ access = "Sender Name"; outlook = "SenderName"; db_column = "sender_name"; sample = (Clip $item.SenderName) },
-        @{ access = "From"; outlook = "SenderEmailAddress"; db_column = "sender_address"; sample = (Clip $item.SenderEmailAddress) },
-        @{ access = "From SMTP"; outlook = "PidTagSenderSmtpAddress"; db_column = "sender_address"; sample = (Clip $smtp) },
-        @{ access = "To"; outlook = "To"; db_column = ""; sample = (Clip $item.To) },
-        @{ access = "CC"; outlook = "CC"; db_column = ""; sample = (Clip $item.CC) },
-        @{ access = "Received"; outlook = "ReceivedTime"; db_column = "received_datetime"; sample = (Clip $item.ReceivedTime) },
-        @{ access = "Message Size"; outlook = "Size"; db_column = "size_bytes"; sample = (Clip $item.Size) },
-        @{ access = "Contents"; outlook = "Body"; db_column = "body_preview"; sample = (Clip $item.Body) },
-        @{ access = "Importance"; outlook = "Importance"; db_column = "importance"; sample = (Clip $item.Importance) },
-        @{ access = "Normalized Subject"; outlook = "ConversationTopic"; db_column = "conversation_topic"; sample = (Clip $item.ConversationTopic) },
-        @{ access = "Content Unread"; outlook = "UnRead"; db_column = "is_read"; sample = (Clip $item.UnRead) },
-        @{ access = "Has Attachments"; outlook = "Attachments.Count"; db_column = "has_attachments"; sample = (Clip $attachCount) }
-    )
-    foreach ($field in $fields) { $field.has_value = [bool]$field.sample }
     Emit-MailOpsJson @{
         ok = $true
         store_name = $targetName
         folder = [string]$inbox.FolderPath
         sample_subject = (Clip $item.Subject)
-        fields = $fields
+        column_count = $columns.Count
+        columns = @($columns)
         table_columns = @($tableColumns)
+        view_error = $viewError
         table_error = $tableError
-        columns_added = @($added)
-        columns_rejected = @($rejected)
     }
 """
     res = _run_ps_file(ps, {"store_name": store_name.strip()}, timeout=60)
     if res.get("ok"):
-        res["fields"] = res.get("fields") if isinstance(res.get("fields"), list) else []
+        res["columns"] = res.get("columns") if isinstance(res.get("columns"), list) else []
         export_dir = DATA_DIR / "exports"
         export_dir.mkdir(parents=True, exist_ok=True)
         (export_dir / "email-columns.json").write_text(json.dumps(res, indent=2), encoding="utf-8")

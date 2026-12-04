@@ -66,7 +66,7 @@ export function mountOutlookScanner(container, getSelectedStoreFn) {
     '  </div>',
     '  <div style="display:flex;flex-wrap:wrap;gap:8px;margin-bottom:12px;">',
     '    <button id="ol-scan-start" class="btn btn-primary">Start Read-Only Inventory Scan</button>',
-    '    <button id="ol-scan-structure" class="btn">Email columns</button>',
+    '    <button id="ol-scan-structure" class="btn">Ask Outlook</button>',
     '    <button id="ol-scan-pause" class="btn">Pause &amp; Save Checkpoint</button>',
     '    <button id="ol-scan-reset" class="btn">Reset Checkpoints</button>',
     '    <button id="ol-scan-purge" class="btn" style="border-color:#dc2626;color:#991b1b;">Clear Demo Data (Live Mode)</button>',
@@ -173,20 +173,20 @@ export function mountOutlookScanner(container, getSelectedStoreFn) {
       return;
     }
     errEl.textContent = "";
-    structureEl.textContent = "Reading the columns on one email in " + storeName + "...";
+    structureEl.textContent = "Asking Outlook which columns this mailbox has...";
     try {
       const res = await apiJson("/api/v1/outlook/columns", {
         method: "POST",
         body: JSON.stringify({ store_name: storeName })
       });
       if (res.ok === false) throw new Error(res.error || "Outlook did not return columns");
-      const fields = res.fields || [];
-      const tableCols = res.table_columns || [];
-      const fieldRows = fields.map((field) => "<tr><td>" + esc(field.access) + "</td><td>" + esc(field.outlook) + "</td><td>" + esc(field.sample || "") + "</td></tr>").join("");
-      const tableRows = tableCols.map((col) => "<tr><td>" + esc(col.column || col) + "</td><td>" + esc(col.sample || "") + "</td></tr>").join("");
-      structureEl.innerHTML = "<p>One email: " + esc(res.sample_subject || "") + ". Saved as data/exports/email-columns.json.</p>"
-        + "<h4>Opened message</h4><table style=\"width:100%;border-collapse:collapse;\"><thead><tr><th>Access column</th><th>Outlook field</th><th>Value</th></tr></thead><tbody>" + fieldRows + "</tbody></table>"
-        + "<h4>Fast table columns</h4><table style=\"width:100%;border-collapse:collapse;\"><thead><tr><th>Column</th><th>Value</th></tr></thead><tbody>" + tableRows + "</tbody></table>";
+      const columns = res.columns || [];
+      const rows = columns.map((col) => "<tr><td>" + esc(col.heading) + "</td><td>" + esc(col.property) + "</td><td>" + esc(col.value || "") + "</td><td>" + esc(col.error || "") + "</td></tr>").join("");
+      const note = columns.length
+        ? (columns.length + " columns from the Outlook view.")
+        : ("Outlook did not list view columns. " + (res.view_error || ""));
+      structureEl.innerHTML = "<p>" + esc(note) + " Sample: " + esc(res.sample_subject || "") + ". Saved as data/exports/email-columns.json.</p>"
+        + "<table style=\"width:100%;border-collapse:collapse;\"><thead><tr><th>Column</th><th>Property</th><th>Value</th><th>Error</th></tr></thead><tbody>" + rows + "</tbody></table>";
     } catch (e) {
       structureEl.textContent = e.message;
     }
