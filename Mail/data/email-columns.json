@@ -1,0 +1,105 @@
+{
+  "view_error": "",
+  "table_columns": [
+    {
+      "column": "EntryID",
+      "sample": "EF0000009A75AB85A8D0274D86CC774A470BF5F184105202"
+    },
+    {
+      "column": "Subject",
+      "sample": "Automatic reply: Your Shift Bid has been updated"
+    },
+    {
+      "column": "CreationTime",
+      "sample": "12/10/2025 07:51:58"
+    },
+    {
+      "column": "LastModificationTime",
+      "sample": "12/10/2025 07:51:59"
+    },
+    {
+      "column": "MessageClass",
+      "sample": "IPM.Note.Rules.OofTemplate.Microsoft"
+    }
+  ],
+  "columns": [
+    {
+      "error": "Operation aborted (Exception from HRESULT: 0x80004004 (E_ABORT))",
+      "property": "DAV:href",
+      "heading": "DAV:href",
+      "value": ""
+    },
+    {
+      "error": "Operation aborted (Exception from HRESULT: 0x80004004 (E_ABORT))",
+      "property": "urn:schemas:httpmail:fromname",
+      "heading": "From",
+      "value": ""
+    },
+    {
+      "error": "Operation aborted (Exception from HRESULT: 0x80004004 (E_ABORT))",
+      "property": "http://schemas.microsoft.com/mapi/id/{00020328-0000-0000-C000-000000000046}/8ff00003",
+      "heading": "Size",
+      "value": ""
+    },
+    {
+      "error": "Operation aborted (Exception from HRESULT: 0x80004004 (E_ABORT))",
+      "property": "urn:schemas:httpmail:importance",
+      "heading": "Importance",
+      "value": ""
+    },
+    {
+      "error": "Operation aborted (Exception from HRESULT: 0x80004004 (E_ABORT))",
+      "property": "http://schemas.microsoft.com/mapi/id/{00062008-0000-0000-C000-000000000046}/8503000b",
+      "heading": "Reminder",
+      "value": ""
+    },
+    {
+      "error": "Operation aborted (Exception from HRESULT: 0x80004004 (E_ABORT))",
+      "property": "http://schemas.microsoft.com/mapi/proptag/0x0fff0102",
+      "heading": "Icon",
+      "value": ""
+    },
+    {
+      "error": "Operation aborted (Exception from HRESULT: 0x80004004 (E_ABORT))",
+      "property": "urn:schemas:httpmail:hasattachment",
+      "heading": "Attachment",
+      "value": ""
+    },
+    {
+      "error": "Operation aborted (Exception from HRESULT: 0x80004004 (E_ABORT))",
+      "property": "urn:schemas:httpmail:subject",
+      "heading": "Subject",
+      "value": ""
+    },
+    {
+      "error": "Operation aborted (Exception from HRESULT: 0x80004004 (E_ABORT))",
+      "property": "urn:schemas:httpmail:datereceived",
+      "heading": "Received",
+      "value": ""
+    },
+    {
+      "error": "Operation aborted (Exception from HRESULT: 0x80004004 (E_ABORT))",
+      "property": "urn:schemas-microsoft-com:office:office#Keywords",
+      "heading": "Categories",
+      "value": ""
+    },
+    {
+      "error": "Operation aborted (Exception from HRESULT: 0x80004004 (E_ABORT))",
+      "property": "urn:schemas-microsoft-com:office:outlook#at-me-flag",
+      "heading": "Mention",
+      "value": ""
+    },
+    {
+      "error": "Operation aborted (Exception from HRESULT: 0x80004004 (E_ABORT))",
+      "property": "http://schemas.microsoft.com/mapi/proptag/0x10900003",
+      "heading": "Flag Status",
+      "value": ""
+    }
+  ],
+  "sample_subject": "TSA Pay Code With Comments Tracking",
+  "store_name": "James.R.Moore@tsa.dhs.gov",
+  "table_error": "",
+  "ok": true,
+  "folder": "\\\\James.R.Moore@tsa.dhs.gov\\Inbox",
+  "column_count": 12
+}
