@@ -1243,6 +1243,32 @@ def map_mail_columns(store_name: str, folder_name: str = "Inbox") -> dict[str, A
     if ($null -eq $item) { throw "That folder has no mail item to sample." }
 
     $columns = New-Object System.Collections.ArrayList
+    $senderName = ""
+    $senderAddress = ""
+    $senderSmtp = ""
+    $senderError = ""
+    try {
+        $sender = $item.Sender
+        if ($null -eq $sender) { $senderError = "Sender object is null" }
+        else {
+            try { $senderName = [string]$sender.Name } catch { $senderError = $_.Exception.Message }
+            try { $senderAddress = [string]$sender.Address } catch { if (-not $senderError) { $senderError = $_.Exception.Message } }
+            try {
+                $exUser = $sender.GetExchangeUser()
+                if ($null -ne $exUser) { $senderSmtp = [string]$exUser.PrimarySmtpAddress }
+            } catch { if (-not $senderError) { $senderError = $_.Exception.Message } }
+        }
+    } catch { $senderError = $_.Exception.Message }
+    $bodyText = ""
+    $bodyError = ""
+    try { $bodyText = Clip ([string]$item.Body) } catch { $bodyError = $_.Exception.Message }
+    if (-not $bodyText) {
+        try { $bodyText = Clip ([string]$item.GetInspector.WordEditor.Content.Text) } catch { if (-not $bodyError) { $bodyError = $_.Exception.Message } }
+    }
+    [void]$columns.Add(@{ heading = "Sender.Name"; property = "sender"; value = $senderName; error = $senderError })
+    [void]$columns.Add(@{ heading = "Sender.Address"; property = "sender"; value = $senderAddress; error = "" })
+    [void]$columns.Add(@{ heading = "Sender.Smtp"; property = "sender"; value = $senderSmtp; error = "" })
+    [void]$columns.Add(@{ heading = "Body"; property = "body"; value = $bodyText; error = $bodyError })
     $viewError = ""
     try {
         foreach ($p in $item.ItemProperties) {
