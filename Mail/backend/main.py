@@ -25,6 +25,7 @@ import csv
 import io
 import json
 import mimetypes
+import re
 import sys
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -530,8 +531,23 @@ def _work_ai_query(conn: Any) -> list[Any]:
     ).fetchall()
 
 
+def _subject_group(subject: str) -> str:
+    text = " ".join(str(subject or "").split())
+    while True:
+        nxt = re.sub(r"^(re|fw|fwd|aw|wg)\s*:\s*", "", text, flags=re.I)
+        if nxt == text:
+            break
+        text = nxt
+    text = re.sub(r"\b\d{1,2}[/-]\d{1,2}[/-]\d{2,4}\b", "", text)
+    text = re.sub(r"\b\d{4}-\d{2}-\d{2}\b", "", text)
+    text = " ".join(text.split()).strip(" -:")
+    return text or "(no subject)"
+
+
 def _work_ai_summary(rows: list[Any]) -> dict[str, Any]:
     folders: dict[str, int] = {}
+    senders: dict[str, int] = {}
+    subjects: dict[str, int] = {}
     domains: dict[str, int] = {}
     months: dict[str, int] = {}
     attachments = 0
@@ -540,8 +556,14 @@ def _work_ai_summary(rows: list[Any]) -> dict[str, Any]:
     for row in rows:
         folder = row["folder_path"] or "(no folder)"
         folders[folder] = folders.get(folder, 0) + 1
-        address = str(row["sender_address"] or "").lower()
-        domain = address.split("@", 1)[1] if "@" in address else (address or "(none)")
+        name = str(row["sender"] or "").strip()
+        address = str(row["sender_address"] or "").strip()
+        if address.lower() == "unknown":
+            address = ""
+        who = f"{name} <{address}>" if name and address else (address or name or "(unknown sender)")
+        senders[who] = senders.get(who, 0) + 1
+        subjects[_subject_group(str(row["subject"] or ""))] = subjects.get(_subject_group(str(row["subject"] or "")), 0) + 1
+        domain = address.split("@", 1)[1].lower() if "@" in address else "(none)"
         domains[domain] = domains.get(domain, 0) + 1
         received = str(row["received"] or "")
         if len(received) >= 7:
@@ -554,8 +576,8 @@ def _work_ai_summary(rows: list[Any]) -> dict[str, Any]:
         if row["has_attachment"] == "yes":
             attachments += 1
 
-    def top(counts: dict[str, int], key: str) -> list[dict[str, Any]]:
-        ranked = sorted(counts.items(), key=lambda item: (-item[1], item[0]))[:40]
+    def top(counts: dict[str, int], key: str, limit: int = 100) -> list[dict[str, Any]]:
+        ranked = sorted(counts.items(), key=lambda item: (-item[1], item[0]))[:limit]
         return [{key: name, "count": count} for name, count in ranked]
 
     return {
@@ -564,6 +586,8 @@ def _work_ai_summary(rows: list[Any]) -> dict[str, Any]:
         "without_attachment": len(rows) - attachments,
         "earliest": earliest,
         "latest": latest,
+        "by_sender": top(senders, "sender"),
+        "by_subject": top(subjects, "subject"),
         "by_folder": top(folders, "folder"),
         "by_sender_domain": top(domains, "domain"),
         "by_month": [{"month": name, "count": count} for name, count in sorted(months.items())],

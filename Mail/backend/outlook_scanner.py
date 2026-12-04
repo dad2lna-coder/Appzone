@@ -11,6 +11,7 @@ import datetime
 import hashlib
 import json
 import os
+import re
 import sqlite3
 import subprocess
 import tempfile
@@ -147,6 +148,43 @@ try {
         if ($text.Length -gt 500) { return $text.Substring(0, 500) }
         return $text
     }
+    function Needs-Open([string]$email, [string]$preview) {
+        if (-not $email -or $email -notmatch '@') { return $true }
+        if (-not $preview) { return $true }
+        if ($preview -match '^\d{1,4}[/-]\d{1,2}[/-]\d{2,4}') { return $true }
+        return $false
+    }
+    function Complete-Item([string]$eid, [string]$sname, [string]$semail, [string]$preview) {
+        if (-not (Needs-Open $semail $preview)) {
+            return @{ sender_name = $sname; sender_email = $semail; body_preview = $preview }
+        }
+        $item = $null
+        try { $item = $ns.GetItemFromID($eid, $storeId) } catch { $item = $null }
+        if ($null -eq $item) {
+            return @{ sender_name = $sname; sender_email = $semail; body_preview = $preview }
+        }
+        try { if (-not $sname) { $sname = [string]$item.SenderName } } catch {}
+        $candidate = ""
+        try { $candidate = [string]$item.SenderEmailAddress } catch {}
+        if ($candidate -match '@') { $semail = $candidate }
+        if ($semail -notmatch '@') {
+            try {
+                $user = $item.Sender.GetExchangeUser()
+                $smtp = [string]$user.PrimarySmtpAddress
+                if ($smtp -match '@') { $semail = $smtp }
+            } catch {}
+        }
+        if ($semail -notmatch '@') {
+            try {
+                $smtp = [string]$item.PropertyAccessor.GetProperty("http://schemas.microsoft.com/mapi/proptag/0x5D01001F")
+                if ($smtp -match '@') { $semail = $smtp }
+            } catch {}
+        }
+        $body = ""
+        try { $body = Clip-Preview ([string]$item.Body) } catch {}
+        if ($body -and $body -notmatch '^\d{1,4}[/-]\d{1,2}[/-]\d{2,4}([ T].*)?$') { $preview = $body }
+        return @{ sender_name = $sname; sender_email = $semail; body_preview = $preview }
+    }
 
     $globalScanned = 0
     $skippedFolders = 0
@@ -277,6 +315,10 @@ try {
                             $inet = if ($iInet -ge 0 -and ($cLo + $iInet) -le $cHi -and $null -ne $rows[$r, ($cLo + $iInet)]) { [string]$rows[$r, ($cLo + $iInet)] } else { "" }
                             $preview = if ($iPrev -ge 0 -and ($cLo + $iPrev) -le $cHi) { Clip-Preview $rows[$r, ($cLo + $iPrev)] } else { "" }
                             if (-not $preview -and $iPrevA -ge 0 -and ($cLo + $iPrevA) -le $cHi) { $preview = Clip-Preview $rows[$r, ($cLo + $iPrevA)] }
+                            $filled = Complete-Item $eid $sname $finalEmail $preview
+                            $sname = [string]$filled.sender_name
+                            $finalEmail = [string]$filled.sender_email
+                            $preview = [string]$filled.body_preview
 
                             [void]$batch.Add(@{
                                 entry_id = $eid
@@ -332,6 +374,10 @@ try {
                         $inet = if ($iInet -ge 0 -and $iInet -lt $vals.Length -and $null -ne $vals[$iInet]) { [string]$vals[$iInet] } else { "" }
                         $preview = if ($iPrev -ge 0 -and $iPrev -lt $vals.Length) { Clip-Preview $vals[$iPrev] } else { "" }
                         if (-not $preview -and $iPrevA -ge 0 -and $iPrevA -lt $vals.Length) { $preview = Clip-Preview $vals[$iPrevA] }
+                        $filled = Complete-Item $eid $sname $finalEmail $preview
+                        $sname = [string]$filled.sender_name
+                        $finalEmail = [string]$filled.sender_email
+                        $preview = [string]$filled.body_preview
 
                         [void]$batch.Add(@{
                             entry_id = $eid; subject = $subj; sender_name = $sname; sender_email = $finalEmail
@@ -468,6 +514,17 @@ def _table_schema(conn: sqlite3.Connection, table: str) -> list[dict[str, Any]]:
         ]
     except Exception:
         return []
+
+
+def _clock_only(value: str) -> bool:
+    text = " ".join(str(value or "").split())
+    if not text or text == "[Live Outlook COM Metadata]":
+        return True
+    return re.fullmatch(
+        r"\d{1,4}[/-]\d{1,2}[/-]\d{2,4}([ T]\d{1,2}:\d{2}(:\d{2})?(\s?[AP]M)?)?",
+        text,
+        flags=re.I,
+    ) is not None
 
 
 def _fill_required(row: dict[str, Any], schema: list[dict[str, Any]]) -> dict[str, Any]:
@@ -611,18 +668,40 @@ def _insert_batch(
             continue
         inet = str(it.get("internet_message_id") or "").strip()
         preview = " ".join(str(it.get("body_preview") or "").split())[:500]
+        subj = str(it.get("subject") or "(No Subject)")
+        sname = str(it.get("sender_name") or "")
+        semail = str(it.get("sender_email") or "")
+        if semail.lower() == "unknown" or "@" not in semail:
+            semail = sname if "@" in sname else ""
+        sdom = semail.split("@", 1)[1].lower() if "@" in semail else ""
         if eid in existing_eids or (inet and inet in existing_inets):
-            if preview and "body_preview" in col_map:
+            if "@" in semail and "sender_address" in col_map:
+                sets = ["sender_address = ?", "updated_at = ?"]
+                vals: list[Any] = [semail, now]
+                if "sender_name" in col_map:
+                    sets.insert(0, "sender_name = ?")
+                    vals.insert(0, sname)
+                if "sender_domain" in col_map:
+                    sets.append("sender_domain = ?")
+                    vals.append(sdom)
+                vals.append(eid)
+                conn.execute(
+                    f"UPDATE messages SET {', '.join(sets)} WHERE source_message_id = ?",
+                    vals,
+                )
+            elif sname and "sender_name" in col_map:
                 conn.execute(
                     """
-                    UPDATE messages
-                    SET body_preview = ?, updated_at = ?
+                    UPDATE messages SET sender_name = ?, updated_at = ?
+                    WHERE source_message_id = ? AND (sender_name IS NULL OR TRIM(sender_name) = '')
+                    """,
+                    (sname, now, eid),
+                )
+            if preview and not _clock_only(preview) and "body_preview" in col_map:
+                conn.execute(
+                    """
+                    UPDATE messages SET body_preview = ?, updated_at = ?
                     WHERE source_message_id = ?
-                      AND (
-                            body_preview IS NULL
-                            OR TRIM(body_preview) = ''
-                            OR body_preview = '[Live Outlook COM Metadata]'
-                      )
                     """,
                     (preview, now, eid),
                 )
@@ -633,10 +712,6 @@ def _insert_batch(
         if inet:
             existing_inets.add(inet)
 
-        subj = str(it.get("subject") or "(No Subject)")
-        sname = str(it.get("sender_name") or "")
-        semail = str(it.get("sender_email") or (sname if "@" in sname else "")) or "unknown"
-        sdom = semail.split("@", 1)[1].lower() if "@" in semail else ""
         rcv = str(it.get("received_time") or now)
         sz = int(it.get("size_bytes") or 0)
         topic = str(it.get("conversation_topic") or subj)
