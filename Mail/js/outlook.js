@@ -1,5 +1,5 @@
 // MailOps Classic Outlook COM Integration Panel (Milestones 1 & 2 - Persistent Stores)
-import { mountOutlookScanner } from "./outlook_scanner.js?v=m4";
+import { mountOutlookScanner } from "./outlook_scanner.js?v=m5";
 
 const PREFS_KEY = "mailops_outlook_prefs_v1";
 

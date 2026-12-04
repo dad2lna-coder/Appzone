@@ -49,12 +49,17 @@ export function mountOutlookScanner(container, getSelectedStoreFn) {
     '      </select>',
     '    </label>',
     '    <label style="display:flex;align-items:center;gap:8px;font-size:13px;padding-top:18px;">',
+    '      <input id="ol-scan-bodies" type="checkbox" />',
+    '      <span>Read sender and body (about 40 per second)</span>',
+    '    </label>',
+    '    <label style="display:flex;align-items:center;gap:8px;font-size:13px;padding-top:18px;">',
     '      <input id="ol-scan-exclude" type="checkbox" checked />',
     '      <span>Skip Deleted/Junk/System folders</span>',
     '    </label>',
     '  </div>',
     '  <div style="display:flex;flex-wrap:wrap;gap:8px;margin-bottom:12px;">',
     '    <button id="ol-scan-start" class="btn btn-primary">Start Read-Only Inventory Scan</button>',
+    '    <button id="ol-scan-structure" class="btn">Get folder structure</button>',
     '    <button id="ol-scan-pause" class="btn">Pause &amp; Save Checkpoint</button>',
     '    <button id="ol-scan-reset" class="btn">Reset Checkpoints</button>',
     '    <button id="ol-scan-purge" class="btn" style="border-color:#dc2626;color:#991b1b;">Clear Demo Data (Live Mode)</button>',
@@ -65,6 +70,7 @@ export function mountOutlookScanner(container, getSelectedStoreFn) {
     '  <div id="ol-scan-stats" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:8px;font-size:12px;margin-bottom:8px;"></div>',
     '  <div id="ol-scan-msg" style="font-size:12px;opacity:0.9;"></div>',
     '  <div id="ol-scan-err" style="font-size:12px;color:#991b1b;font-weight:600;margin-top:4px;"></div>',
+    '  <div id="ol-structure" style="margin-top:12px;font-size:12px;"></div>',
     '</div>'
   ].join("\n");
 
@@ -77,6 +83,8 @@ export function mountOutlookScanner(container, getSelectedStoreFn) {
   const modeSel = container.querySelector("#ol-scan-mode");
   const capSel = container.querySelector("#ol-scan-cap");
   const exclChk = container.querySelector("#ol-scan-exclude");
+  const bodyChk = container.querySelector("#ol-scan-bodies");
+  const structureEl = container.querySelector("#ol-structure");
   let pollTimer = null;
   let inFlight = false;
 
@@ -151,6 +159,33 @@ export function mountOutlookScanner(container, getSelectedStoreFn) {
     }
   }
 
+  container.querySelector("#ol-scan-structure").addEventListener("click", async () => {
+    const storeName = typeof getSelectedStoreFn === "function" ? getSelectedStoreFn() : "";
+    if (!storeName) {
+      errEl.textContent = "Select a Source Mailbox Store above first.";
+      return;
+    }
+    errEl.textContent = "";
+    structureEl.textContent = "Reading folder structure from " + storeName + "...";
+    try {
+      const res = await apiJson("/api/v1/outlook/folders", {
+        method: "POST",
+        body: JSON.stringify({ store_name: storeName, max_depth: 12 })
+      });
+      if (res.ok === false) throw new Error(res.error || "Outlook did not return folders");
+      const folders = res.folders || [];
+      const lines = folders.map((folder) => {
+        const pad = "  ".repeat(Number(folder.depth) || 0);
+        return pad + (folder.path || folder.name) + "  (" + fmt(folder.item_count) + ")";
+      });
+      const blob = new Blob([lines.join("\n")], { type: "text/plain" });
+      const url = URL.createObjectURL(blob);
+      structureEl.innerHTML = '<p style="margin:0 0 8px 0;">' + folders.length + ' folders. Also saved as data/exports/folder-structure.json. <a id="ol-structure-dl" href="' + url + '" download="folder-structure.txt">Download list</a></p><pre style="max-height:320px;overflow:auto;margin:0;white-space:pre-wrap;">' + lines.map((line) => line.replace(/&/g, "&").replace(/</g, "<")).join("\n") + "</pre>";
+    } catch (e) {
+      structureEl.textContent = e.message;
+    }
+  });
+
   container.querySelector("#ol-scan-start").addEventListener("click", async () => {
     const storeName = typeof getSelectedStoreFn === "function" ? getSelectedStoreFn() : "";
     if (!storeName) {
@@ -166,7 +201,8 @@ export function mountOutlookScanner(container, getSelectedStoreFn) {
           store_name: storeName,
           sync_mode: modeSel.value,
           max_messages: Number(capSel.value),
-          exclude_system: exclChk.checked
+          exclude_system: exclChk.checked,
+          read_item: bodyChk.checked
         })
       });
       if (res.ok === false) throw new Error(res.error || "Unable to start scan");

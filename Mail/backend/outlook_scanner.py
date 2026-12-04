@@ -179,6 +179,8 @@ try {
         return @{ sender_name = $sname; sender_email = $semail; body_preview = $preview }
     }
 
+    $readItem = $false
+    try { $readItem = [bool]$Params.read_item } catch {}
     $globalScanned = 0
     $skippedFolders = 0
     $capReached = $false
@@ -308,10 +310,12 @@ try {
                             $inet = if ($iInet -ge 0 -and ($cLo + $iInet) -le $cHi -and $null -ne $rows[$r, ($cLo + $iInet)]) { [string]$rows[$r, ($cLo + $iInet)] } else { "" }
                             $preview = if ($iPrev -ge 0 -and ($cLo + $iPrev) -le $cHi) { Clip-Preview $rows[$r, ($cLo + $iPrev)] } else { "" }
                             if (-not $preview -and $iPrevA -ge 0 -and ($cLo + $iPrevA) -le $cHi) { $preview = Clip-Preview $rows[$r, ($cLo + $iPrevA)] }
-                            $filled = Complete-Item $eid $sname $finalEmail $preview
-                            $sname = [string]$filled.sender_name
-                            $finalEmail = [string]$filled.sender_email
-                            $preview = [string]$filled.body_preview
+                            if ($readItem) {
+                                $filled = Complete-Item $eid $sname $finalEmail $preview
+                                $sname = [string]$filled.sender_name
+                                $finalEmail = [string]$filled.sender_email
+                                $preview = [string]$filled.body_preview
+                            }
 
                             [void]$batch.Add(@{
                                 entry_id = $eid
@@ -367,10 +371,12 @@ try {
                         $inet = if ($iInet -ge 0 -and $iInet -lt $vals.Length -and $null -ne $vals[$iInet]) { [string]$vals[$iInet] } else { "" }
                         $preview = if ($iPrev -ge 0 -and $iPrev -lt $vals.Length) { Clip-Preview $vals[$iPrev] } else { "" }
                         if (-not $preview -and $iPrevA -ge 0 -and $iPrevA -lt $vals.Length) { $preview = Clip-Preview $vals[$iPrevA] }
-                        $filled = Complete-Item $eid $sname $finalEmail $preview
-                        $sname = [string]$filled.sender_name
-                        $finalEmail = [string]$filled.sender_email
-                        $preview = [string]$filled.body_preview
+                        if ($readItem) {
+                            $filled = Complete-Item $eid $sname $finalEmail $preview
+                            $sname = [string]$filled.sender_name
+                            $finalEmail = [string]$filled.sender_email
+                            $preview = [string]$filled.body_preview
+                        }
 
                         [void]$batch.Add(@{
                             entry_id = $eid; subject = $subj; sender_name = $sname; sender_email = $finalEmail
@@ -857,7 +863,7 @@ def _consume_pending_purge() -> None:
             pass
 
 
-def _scan_worker(store_name: str, sync_mode: str, max_messages: int, exclude_system: bool) -> None:
+def _scan_worker(store_name: str, sync_mode: str, max_messages: int, exclude_system: bool, read_item: bool = False) -> None:
     global _PROC
     scan_t0: float | None = None
     extra_output: list[str] = []
@@ -889,6 +895,7 @@ def _scan_worker(store_name: str, sync_mode: str, max_messages: int, exclude_sys
             "exclude_folders": DEFAULT_EXCLUDE if exclude_system else [],
             "skip_completed": sync_mode == "incremental",
             "completed_folder_ids": completed_ids,
+            "read_item": bool(read_item),
         }
 
         # Write script and params to %TEMP% files so Windows command line stays short (< 200 chars),
@@ -1116,7 +1123,7 @@ def get_scanner_status() -> dict[str, Any]:
     return snap
 
 
-def start_scan(store_name: str, sync_mode: str = "incremental", max_messages: int = 5000, exclude_system: bool = True) -> dict[str, Any]:
+def start_scan(store_name: str, sync_mode: str = "incremental", max_messages: int = 5000, exclude_system: bool = True, read_item: bool = False) -> dict[str, Any]:
     global _WORKER
     store_name = (store_name or "").strip()
     if not store_name:
@@ -1133,7 +1140,11 @@ def start_scan(store_name: str, sync_mode: str = "incremental", max_messages: in
             "duplicates_skipped": 0, "errors": 0, "last_error": "", "rate_per_sec": 0.0,
             "last_message": f"Starting live read-only scan on {store_name}...",
         })
-    _WORKER = threading.Thread(target=_scan_worker, args=(store_name, sync_mode, int(max_messages), bool(exclude_system)), daemon=True)
+    _WORKER = threading.Thread(
+        target=_scan_worker,
+        args=(store_name, sync_mode, int(max_messages), bool(exclude_system), bool(read_item)),
+        daemon=True,
+    )
     _WORKER.start()
     return {"ok": True, "state": get_scanner_status()}
 
@@ -1177,6 +1188,7 @@ def handle_api_post(path: str, payload: dict[str, Any]) -> tuple[int, dict[str, 
             sync_mode=str(p.get("sync_mode") or "incremental"),
             max_messages=int(p.get("max_messages") if p.get("max_messages") is not None else 5000),
             exclude_system=bool(p.get("exclude_system", True)),
+            read_item=bool(p.get("read_item", False)),
         )
     if clean == "/api/v1/outlook/scanner/pause":
         return 200, pause_scan()

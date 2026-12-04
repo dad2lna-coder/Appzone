@@ -257,7 +257,6 @@ def list_folders(store_name: str, max_depth: int = 5) -> dict[str, Any]:
         try { $count = [int]$folder.Items.Count } catch {}
         try { $unread = [int]$folder.UnReadItemCount } catch {}
         try { $entryId = [string]$folder.EntryID } catch {}
-
         [void]$results.Add(@{
             name = $name
             path = $path
@@ -266,17 +265,18 @@ def list_folders(store_name: str, max_depth: int = 5) -> dict[str, Any]:
             unread_count = $unread
             depth = $depth
         })
-
         try {
-            foreach ($sub in $folder.Folders) {
-                Walk-Folder $sub $path ($depth + 1)
+            $childCount = [int]$folder.Folders.Count
+            for ($i = 1; $i -le $childCount; $i++) {
+                Walk-Folder ($folder.Folders.Item($i)) $path ($depth + 1)
             }
         } catch {}
     }
 
     $root = $targetStore.GetRootFolder()
-    foreach ($sub in $root.Folders) {
-        Walk-Folder $sub "" 0
+    $rootCount = [int]$root.Folders.Count
+    for ($i = 1; $i -le $rootCount; $i++) {
+        Walk-Folder ($root.Folders.Item($i)) "" 0
     }
 
     Emit-MailOpsJson @{
@@ -286,8 +286,21 @@ def list_folders(store_name: str, max_depth: int = 5) -> dict[str, Any]:
         folders = @($results)
     }
     """
-    res = _run_ps_com(ps, {"store_name": store_name, "max_depth": int(max_depth)}, timeout=60)
+    res = _run_ps_com(ps, {"store_name": store_name, "max_depth": int(max_depth)}, timeout=90)
     if res.get("ok"):
+        export_dir = DATA_DIR / "exports"
+        export_dir.mkdir(parents=True, exist_ok=True)
+        (export_dir / "folder-structure.json").write_text(
+            json.dumps(
+                {
+                    "store_name": res.get("store_name") or store_name,
+                    "folder_count": res.get("folder_count") or 0,
+                    "folders": res.get("folders") or [],
+                },
+                indent=2,
+            ),
+            encoding="utf-8",
+        )
         _log_audit("outlook_folders_inspected", f"store={store_name} folders={res.get('folder_count')}")
     return res
 
