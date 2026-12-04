@@ -1237,15 +1237,31 @@ def map_mail_columns(store_name: str) -> dict[str, Any]:
     $tableColumns = New-Object System.Collections.ArrayList
     $added = New-Object System.Collections.ArrayList
     $rejected = New-Object System.Collections.ArrayList
+    $tableError = ""
     try {
         $table = $inbox.GetTable()
-        foreach ($col in @("EntryID","Subject","SenderName","SenderEmailAddress","ReceivedTime","Size","UnRead","MessageClass","ConversationTopic","Importance","To","CC","Body")) {
+        foreach ($col in @(
+            "EntryID", "Subject", "SenderName", "SenderEmailAddress", "SentOnBehalfOfName",
+            "ReceivedTime", "CreationTime", "LastModificationTime", "Size", "UnRead",
+            "MessageClass", "ConversationTopic", "ConversationIndex", "Importance", "To", "CC",
+            "urn:schemas:httpmail:from", "urn:schemas:httpmail:fromname", "urn:schemas:httpmail:sendername",
+            "urn:schemas:httpmail:textdescription", "urn:schemas:httpmail:datereceived",
+            "http://schemas.microsoft.com/mapi/proptag/0x0C1A001F",
+            "http://schemas.microsoft.com/mapi/proptag/0x0C1F001F",
+            "http://schemas.microsoft.com/mapi/proptag/0x5D01001F",
+            "http://schemas.microsoft.com/mapi/proptag/0x0037001F",
+            "http://schemas.microsoft.com/mapi/proptag/0x0E1D001F"
+        )) {
             try { [void]$table.Columns.Add($col); [void]$added.Add($col) } catch { [void]$rejected.Add($col) }
         }
-        for ($i = 1; $i -le [int]$table.Columns.Count; $i++) {
-            try { [void]$tableColumns.Add([string]$table.Columns.Item($i).Name) } catch {}
+        $row = $table.GetNextRow()
+        $vals = $row.GetValues()
+        for ($i = 0; $i -lt $vals.Length; $i++) {
+            $name = "column-" + ($i + 1)
+            try { if (($i + 1) -le [int]$table.Columns.Count) { $name = [string]$table.Columns.Item($i + 1).Name } } catch {}
+            [void]$tableColumns.Add(@{ column = $name; sample = (Clip $vals[$i]) })
         }
-    } catch {}
+    } catch { $tableError = $_.Exception.Message }
 
     $smtp = ""
     try { $smtp = [string]$item.PropertyAccessor.GetProperty("http://schemas.microsoft.com/mapi/proptag/0x5D01001F") } catch {}
@@ -1274,6 +1290,7 @@ def map_mail_columns(store_name: str) -> dict[str, Any]:
         sample_subject = (Clip $item.Subject)
         fields = $fields
         table_columns = @($tableColumns)
+        table_error = $tableError
         columns_added = @($added)
         columns_rejected = @($rejected)
     }
@@ -1283,7 +1300,7 @@ def map_mail_columns(store_name: str) -> dict[str, Any]:
         res["fields"] = res.get("fields") if isinstance(res.get("fields"), list) else []
         export_dir = DATA_DIR / "exports"
         export_dir.mkdir(parents=True, exist_ok=True)
-        (export_dir / "column-map.json").write_text(json.dumps(res, indent=2), encoding="utf-8")
+        (export_dir / "email-columns.json").write_text(json.dumps(res, indent=2), encoding="utf-8")
     return res
 
 
