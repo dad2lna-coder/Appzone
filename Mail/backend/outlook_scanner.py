@@ -155,11 +155,18 @@ try {
             return @{ sender_name = $sname; sender_email = $semail; body_preview = $preview }
         }
         $fromName = ""
-        try { $fromName = [string]$item.SenderName } catch {}
+        try { $fromName = [string]$item.Sender.Name } catch {}
+        if (-not $fromName) { try { $fromName = [string]$item.SenderName } catch {} }
         if ($fromName) { $sname = $fromName }
         $candidate = ""
         try { $candidate = [string]$item.SenderEmailAddress } catch {}
         if ($candidate -match '@') { $semail = $candidate }
+        if ($semail -notmatch '@') {
+            try {
+                $addr = [string]$item.Sender.Address
+                if ($addr -match '@') { $semail = $addr }
+            } catch {}
+        }
         if ($semail -notmatch '@') {
             try {
                 $user = $item.Sender.GetExchangeUser()
@@ -310,7 +317,7 @@ try {
                             $inet = if ($iInet -ge 0 -and ($cLo + $iInet) -le $cHi -and $null -ne $rows[$r, ($cLo + $iInet)]) { [string]$rows[$r, ($cLo + $iInet)] } else { "" }
                             $preview = if ($iPrev -ge 0 -and ($cLo + $iPrev) -le $cHi) { Clip-Preview $rows[$r, ($cLo + $iPrev)] } else { "" }
                             if (-not $preview -and $iPrevA -ge 0 -and ($cLo + $iPrevA) -le $cHi) { $preview = Clip-Preview $rows[$r, ($cLo + $iPrevA)] }
-                            if ($readItem) {
+                            if ($readItem -or (-not $sname) -or (-not $preview)) {
                                 $filled = Complete-Item $eid $sname $finalEmail $preview
                                 $sname = [string]$filled.sender_name
                                 $finalEmail = [string]$filled.sender_email
@@ -371,7 +378,7 @@ try {
                         $inet = if ($iInet -ge 0 -and $iInet -lt $vals.Length -and $null -ne $vals[$iInet]) { [string]$vals[$iInet] } else { "" }
                         $preview = if ($iPrev -ge 0 -and $iPrev -lt $vals.Length) { Clip-Preview $vals[$iPrev] } else { "" }
                         if (-not $preview -and $iPrevA -ge 0 -and $iPrevA -lt $vals.Length) { $preview = Clip-Preview $vals[$iPrevA] }
-                        if ($readItem) {
+                        if ($readItem -or (-not $sname) -or (-not $preview)) {
                             $filled = Complete-Item $eid $sname $finalEmail $preview
                             $sname = [string]$filled.sender_name
                             $finalEmail = [string]$filled.sender_email
