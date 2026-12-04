@@ -216,3 +216,84 @@ Do not build these. They are unfinished on purpose, not crashes:
 - `backend/verification.py` (Phase 11 placeholder)
 
 When these three prompts are done, a live scan of N new messages inserts N `messages` rows, demo seed either fills an empty demo database or returns a visible error, Settings mounts one Outlook panel, and the README matches `start_mailops.bat`.
+
+Importance	Icon	Priority	Subject	From	Message To Me	Message CC to Me	Sender Name	CC	To	Received	Message Size	Contents	Created	Modified	Subject Prefix	Has Attachments	Normalized Subject	Object Type	Content Unread
+2	IPM.Note	1	Zone A & Zone B OLC cleanup	McBride, David	0	-1	McBride, David	Morris, Kellen; Moore, James	Brown, Wade; LOCKRIDGE, Jill; Peles, Madison; Tuttle, Gary E; Wagner, Heather J; Walker, Christina; Williams, Kevin B2	2/27/2026 1:44:14 PM	93665	"All,
+
+ 
+
+Today we are cleaning up all the qual codes and OLC so that only the Officers that did DFO lines on Zone B will continue to go to baggage. This does not apply to STSO’s, who if certified, will remain DFO regardless of their bid line. This is so that we have baggage alarm resolution capabilities every day.
+
+ 
+
+Over the last 4 months, there have been several Officers continuing to go down to baggage to maintain their certs, or, as in the case of TSO Shasta Harmon, where her STSO, Eric Moeller, missed her as PAX only code, and was sending her to baggage. 
+
+ 
+
+Also, we will not answer to STSO’s who want Officers trained at their request and ALL requests of this nature will come to me so I can vet them with James and Kellen, as it is a CBA issue and I will not step out on a limb for anyone outside of the scope of my or their or duties.
+
+ 
+
+The cleanup mentioned above consists of taking out all Checked Baggage curriculums and updating qual codes to only PAX curriculum. This will finally right this ship from the tilt it has been in since October.
+
+ 
+
+I want everyone to understand the importance and thoroughness of your OLC entries as this will create a little more work for us each bid but in the long run, it will benefit the operation here at DAL.
+
+ 
+
+I also want to reestablish the test protocols listed below:
+
+ 
+
+*	Certification tests should not be started and palter than 10:00 am and 18:00 pm 
+
+*	This will ensure that when testing someone, you have time to enter all OLC information on the day of testing. There will be no more next day entries.
+
+*	Spoke training or testing completion reports must be sent before leaving that airport, so that the report is timely and not delayed for updating senior leadership.
+*	All remediation letters must be issued and signed on the date of a failure. This cannot be a day after process.
+*	All letters of failure must be from the appropriate training guide where it states verbatim what is expected.
+
+*	It is incumbent on you as the test proctor to get this information on test day.
+
+ 
+
+This is the year of accountability and should be on everyone’s mind, from me on down to each of you.
+
+ 
+
+If you have any questions, please let me know.
+
+ 
+
+.
+
+David McBride
+
+ 
+
+SUPERVISORY TRAINING SPECIALIST
+
+TSA ASSOCIATES PROGRAM - EDUCATION COORDINATOR
+
+U.S. DEPARTMENT OF HOMELAND SECURITY
+
+TRANSPORTATION SECURITY ADMINISTRATION
+
+Dallas Love Field
+
+ABI/GGG/TYR/SPS
+
+Desk:  214-459-3905
+
+BB:  214-399-5023
+
+ 
+
+ 
+
+CONFIDENTIALITY NOTICE: This email and any transmitted documents contain private, privileged and confidential information which is solely for the use of the addressee.  If you receive this transmission in error, please immediately notify me so I can arrange for the return of attached documents.  In such circumstances, you are advised that you may not disclose copy, distribute or take any other action in reliance on the information transmitted.
+
+ 
+
+"	2/27/2026 1:44:13 PM	2/27/2026 1:44:15 PM		0	Zone A & Zone B OLC cleanup	5	
