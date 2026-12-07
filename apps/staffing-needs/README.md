@@ -1,6 +1,31 @@
 # Staffing Needs
 
-App to eval transfers and identify scheduling holes
+App to eval transfers and identify scheduling holes.
+
+Open [Staffing_Dashboard.html](Staffing_Dashboard.html). That file is markup only. It pulls in `css/dashboard.css` and the scripts below, in this order.
+
+## Map
+
+```
+apps/staffing-needs/
+├── Staffing_Dashboard.html    page markup
+├── css/
+│   └── dashboard.css          scrollbars, pulse
+└── js/                        classic globals, load in this order
+    ├── state.js               shared state, cleanStr
+    ├── dates.js               Excel date conversion
+    ├── normalize.js           column header matching
+    ├── coverage.js            hour counts, chart, weekly matrix
+    ├── overview.js            KPIs, alerts, gender, transitions
+    ├── exclusions.js          NDO, inactive, and manual duty
+    ├── sandbox.js             promotion placement
+    ├── vacancies.js           outbound departures
+    ├── explorer.js            raw sheet viewer
+    ├── navigation.js          tabs, airport switch, redraw, clear
+    └── ingest.js              drop zone, Excel/CSV load (loads last)
+```
+
+`ingest.js` stays last. It binds the drop zone as soon as it loads.
 
 ## Run locally
 
@@ -19,4 +44,3 @@ npm run build
 ## Description
 
 App to eval transfers and identify scheduling holes
-
