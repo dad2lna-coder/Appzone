@@ -9,6 +9,7 @@ Open [Staffing_Dashboard.html](Staffing_Dashboard.html). That file is markup onl
 ```
 apps/staffing-needs/
 ├── Staffing_Dashboard.html    page markup
+├── build.mjs                  copies the dashboard into dist/ for Pages
 ├── css/
 │   └── dashboard.css          scrollbars, pulse
 └── js/                        classic globals, load in this order
@@ -36,6 +37,8 @@ npm run dev
 ## Build
 
 npm run build
+
+GitHub Pages runs that and publishes `dist/`. Launch opens the dashboard. The old Vite shell is no longer what gets deployed.
 
 ## Original idea
 
