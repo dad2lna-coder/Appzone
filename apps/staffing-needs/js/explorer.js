@@ -66,7 +66,7 @@
 
             let headerHtml = "<tr>";
             columns.forEach(col => {
-                headerHtml += `<th class="p-3 text-slate-500 font-bold uppercase tracking-wider">${col}</th>`;
+                headerHtml += `<th class="p-3 text-slate-500 font-bold uppercase tracking-wider">${escapeHtml(col)}</th>`;
             });
             headerHtml += "</tr>";
             header.innerHTML = headerHtml;
@@ -76,7 +76,7 @@
                 columns.forEach(col => {
                     let val = row[col];
                     if (val === undefined || val === null) val = "";
-                    rowHtml += `<td class="p-3 border-b border-slate-100 max-w-[200px] truncate text-slate-700" title="${val}">${val}</td>`;
+                    rowHtml += `<td class="p-3 border-b border-slate-100 max-w-[200px] truncate text-slate-700" title="${escapeHtml(val)}">${escapeHtml(val)}</td>`;
                 });
                 rowHtml += `</tr>`;
                 body.innerHTML += rowHtml;

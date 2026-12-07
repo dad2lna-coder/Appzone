@@ -10,6 +10,7 @@ Open [Staffing_Dashboard.html](Staffing_Dashboard.html). That file is markup onl
 apps/staffing-needs/
 ├── Staffing_Dashboard.html    page markup
 ├── build.mjs                  copies the dashboard into dist/ for Pages
+├── dev-server.mjs             local server for npm run dev
 ├── css/
 │   └── dashboard.css          scrollbars, pulse
 └── js/                        classic globals, load in this order
@@ -33,6 +34,8 @@ apps/staffing-needs/
 npm install
 
 npm run dev
+
+That serves this dashboard. It does not start the old Svelte placeholder.
 
 ## Build
 

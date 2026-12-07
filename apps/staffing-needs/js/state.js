@@ -28,3 +28,32 @@
             if (val === undefined || val === null) return "";
             return String(val).trim();
         }
+
+        function escapeHtml(val) {
+            const amp = String.fromCharCode(38);
+            return String(val ?? "")
+                .replace(new RegExp(amp, "g"), amp + "amp;")
+                .replace(/</g, amp + "lt;")
+                .replace(/>/g, amp + "gt;")
+                .replace(/"/g, amp + "quot;")
+                .replace(/'/g, amp + "#39;");
+        }
+
+        // Blank employment status is Active. Only an explicit non-active value is inactive.
+        function isActiveStatus(status) {
+            const value = String(status ?? "").trim().toLowerCase();
+            return value === "" || value === "active";
+        }
+
+        function isOutboundTransition(row) {
+            const dir = String(row && row.Inbound_Outbound || "").trim().toLowerCase();
+            return dir === "outbound" || dir === "out";
+        }
+
+        // If no row has Inbound_Outbound, the column is missing: keep every departure from the airport.
+        function departuresForAirport(airport) {
+            const rows = rawTransition.filter(t => t.From_Department === airport);
+            const columnPresent = rawTransition.some(t => String(t.Inbound_Outbound || "").trim() !== "");
+            if (!columnPresent) return rows;
+            return rows.filter(isOutboundTransition);
+        }

@@ -28,13 +28,52 @@ function triggerFileInput() {
     }
 }
 
+function resetFileInput() {
+    const input = document.getElementById('fileInput');
+    if (input) input.value = "";
+}
+
+function reportReadError(file) {
+    const name = file && file.name ? file.name : "that file";
+    alert(`Couldn't read ${name}.`);
+}
+
+function sheetWords(name) {
+    return new Set(String(name).toLowerCase().split(/[^a-z0-9]+/).filter(Boolean));
+}
+
+function sheetHas(words, ...needles) {
+    return needles.some(word => words.has(word));
+}
+
+// Schedule words win over "staff", so "Staff Schedule" is a schedule, not a roster.
+function classifySheet(sheetName, keys) {
+    const words = sheetWords(sheetName);
+    const scheduleName = sheetHas(words, "schedule", "shift", "shifts", "bid", "bids", "line", "lines");
+    const rosterName = sheetHas(words, "roster", "employee", "employees", "staff") && !scheduleName;
+    const transitionName = sheetHas(words, "transition", "retire", "retirement", "leave", "departure", "departures");
+    const promotionName = sheetHas(words, "promotion", "promo", "promotions", "upgrade", "upgrades");
+    const rosterKeys = keys.some(k => k.includes("propername") || k.includes("sex") || k.includes("gender") || k === "eod");
+    const scheduleKeys = keys.some(k => k.includes("airportcode") || k.includes("shifttime") || k === "monday" || k === "tuesday");
+    const transitionKeys = keys.some(k => k.includes("transitiontype") || k.includes("inboundoutbound") || k.includes("separationdate"));
+    const promotionKeys = keys.some(k => k.includes("oldposition") || k.includes("newposition") || k.includes("promoposition"));
+
+    if (scheduleName || (scheduleKeys && !rosterName && !transitionName && !promotionName)) return "schedule";
+    if (rosterName || rosterKeys) return "roster";
+    if (transitionName || transitionKeys) return "transition";
+    if (promotionName || promotionKeys) return "promotion";
+    return "";
+}
+
         function handleFileSelect(event) {
             const files = event.target.files;
             handleFiles(files);
         }
 
         // Main File Router
-        function handleFiles(files) {
+        function handleFiles(fileList) {
+            const files = Array.from(fileList || []);
+            resetFileInput();
             if (files.length === 0) return;
 
             let excelFile = null;
@@ -42,9 +81,10 @@ function triggerFileInput() {
 
             for (let i = 0; i < files.length; i++) {
                 const file = files[i];
-                if (file.name.endsWith('.xlsx') || file.name.endsWith('.xls')) {
+                const name = file.name.toLowerCase();
+                if (name.endsWith('.xlsx') || name.endsWith('.xls')) {
                     excelFile = file;
-                } else if (file.name.endsWith('.csv')) {
+                } else if (name.endsWith('.csv')) {
                     csvFiles.push(file);
                 }
             }
@@ -53,13 +93,19 @@ function triggerFileInput() {
                 parseExcelWorkbook(excelFile);
             } else if (csvFiles.length > 0) {
                 parseCSVFiles(csvFiles);
+            } else {
+                alert("Couldn't read that file. Use an Excel workbook or CSV.");
             }
         }
 
         // Parse combined Excel Workbook using SheetJS
   function parseExcelWorkbook(file) {
     const reader = new FileReader();
+    reader.onerror = function() {
+        reportReadError(file);
+    };
     reader.onload = function(e) {
+        try {
         const data = new Uint8Array(e.target.result);
         const workbook = XLSX.read(data, { type: 'array' });
         
@@ -69,91 +115,102 @@ function triggerFileInput() {
         rawTransition = [];
         rawPromotion = [];
 
+        const usedSheets = new Set();
+
         workbook.SheetNames.forEach(sheetName => {
-            const lName = sheetName.toLowerCase();
             const jsonData = XLSX.utils.sheet_to_json(workbook.Sheets[sheetName], { defval: "" });
             if (jsonData.length === 0) return;
 
-            // Extract the first row's keys to inspect the columns
             const keys = Object.keys(jsonData[0]).map(k => k.toLowerCase().replace(/[\s\_-]+/g, ''));
+            const kind = classifySheet(sheetName, keys);
 
-            // 1. ROSTER Matching (looks for proper name, gender/sex, or entry date EOD)
-            if (lName.includes('roster') || lName.includes('staff') || lName.includes('employee') || 
-                keys.some(k => k.includes('propername') || k.includes('sex') || k.includes('gender') || k === 'eod')) {
-                rawRoster = jsonData;
-            } 
-            // 2. SCHEDULE Matching (looks for airport code, shift times, or daily column schedules)
-            else if (lName.includes('schedule') || lName.includes('shift') || lName.includes('line') || lName.includes('bid') ||
-                     keys.some(k => k.includes('airportcode') || k.includes('shifttime') || k === 'monday' || k === 'tuesday')) {
-                rawSchedule = jsonData;
-            } 
-            // 3. TRANSITION Matching (looks for departures, retirees, or inbound/outbound flags)
-            else if (lName.includes('transition') || lName.includes('retire') || lName.includes('leave') || lName.includes('departure') ||
-                     keys.some(k => k.includes('transitiontype') || k.includes('inboundoutbound') || k.includes('separationdate'))) {
-                rawTransition = jsonData;
-            } 
-            // 4. PROMOTION Matching (looks for new/old job positions or promo details)
-            else if (lName.includes('promotion') || lName.includes('promo') || lName.includes('upgrade') ||
-                     keys.some(k => k.includes('oldposition') || k.includes('newposition') || k.includes('promoposition'))) {
-                rawPromotion = jsonData;
-            }
+            if (kind === "roster") rawRoster = jsonData;
+            else if (kind === "schedule") rawSchedule = jsonData;
+            else if (kind === "transition") rawTransition = jsonData;
+            else if (kind === "promotion") rawPromotion = jsonData;
+            else return;
+
+            usedSheets.add(sheetName);
         });
 
-        // Smart Sequential Index Fallback if any sheet is still empty
-        const unmatchedSheets = workbook.SheetNames.filter(name => {
-            const lName = name.toLowerCase();
-            return !lName.includes('roster') && !lName.includes('schedule') && 
-                   !lName.includes('transition') && !lName.includes('promotion');
-        });
+        // Index fallback only uses a sheet that was not already classified.
+        const takeUnused = (index) => {
+            const name = workbook.SheetNames[index];
+            if (!name || usedSheets.has(name)) return null;
+            usedSheets.add(name);
+            return XLSX.utils.sheet_to_json(workbook.Sheets[name], { defval: "" });
+        };
 
-        if (rawRoster.length === 0 && workbook.SheetNames[0]) {
-            rawRoster = XLSX.utils.sheet_to_json(workbook.Sheets[workbook.SheetNames[0]], { defval: "" });
+        if (rawRoster.length === 0) {
+            const rows = takeUnused(0);
+            if (rows) rawRoster = rows;
         }
-        if (rawSchedule.length === 0 && workbook.SheetNames[1]) {
-            rawSchedule = XLSX.utils.sheet_to_json(workbook.Sheets[workbook.SheetNames[1]], { defval: "" });
+        if (rawSchedule.length === 0) {
+            const rows = takeUnused(1);
+            if (rows) rawSchedule = rows;
         }
-        if (rawTransition.length === 0 && workbook.SheetNames[2]) {
-            rawTransition = XLSX.utils.sheet_to_json(workbook.Sheets[workbook.SheetNames[2]], { defval: "" });
+        if (rawTransition.length === 0) {
+            const rows = takeUnused(2);
+            if (rows) rawTransition = rows;
         }
-        if (rawPromotion.length === 0 && workbook.SheetNames[3]) {
-            rawPromotion = XLSX.utils.sheet_to_json(workbook.Sheets[workbook.SheetNames[3]], { defval: "" });
+        if (rawPromotion.length === 0) {
+            const rows = takeUnused(3);
+            if (rows) rawPromotion = rows;
         }
 
         validateAndInitializeData();
+        } catch (err) {
+            reportReadError(file);
+        }
     };
     reader.readAsArrayBuffer(file);
 }
 
         // Parse CSVs concurrently
         function parseCSVFiles(files) {
+            rawRoster = [];
+            rawSchedule = [];
+            rawTransition = [];
+            rawPromotion = [];
+
             let filesRead = 0;
+            let failed = false;
+
+            const finish = () => {
+                filesRead++;
+                if (filesRead === files.length && !failed) {
+                    validateAndInitializeData();
+                }
+            };
 
             for (let i = 0; i < files.length; i++) {
                 const file = files[i];
                 const reader = new FileReader();
+                reader.onerror = function() {
+                    failed = true;
+                    reportReadError(file);
+                    finish();
+                };
                 reader.onload = function(e) {
+                    try {
                     const text = e.target.result;
                     const parsed = parseCsvString(text);
 
                     if (parsed.length > 0) {
                         const sampleRow = parsed[0];
-                        const keys = Object.keys(sampleRow);
+                        const keys = Object.keys(sampleRow).map(k => k.toLowerCase().replace(/[\s\_-]+/g, ''));
+                        const kind = classifySheet(file.name.replace(/\.csv$/i, ""), keys);
 
-                        if (keys.some(k => k.toLowerCase().includes('proper_name') || k.toLowerCase().includes('sex'))) {
-                            rawRoster = parsed;
-                        } else if (keys.some(k => k.toLowerCase().includes('airport_code') || keys.some(day => ['monday', 'tuesday', 'wednesday'].includes(day.toLowerCase())))) {
-                            rawSchedule = parsed;
-                        } else if (keys.some(k => k.toLowerCase().includes('transition_type') || k.toLowerCase().includes('inbound_outbound'))) {
-                            rawTransition = parsed;
-                        } else if (keys.some(k => k.toLowerCase().includes('old_position') || k.toLowerCase().includes('new_position'))) {
-                            rawPromotion = parsed;
-                        }
+                        if (kind === "roster") rawRoster = parsed;
+                        else if (kind === "schedule") rawSchedule = parsed;
+                        else if (kind === "transition") rawTransition = parsed;
+                        else if (kind === "promotion") rawPromotion = parsed;
                     }
-
-                    filesRead++;
-                    if (filesRead === files.length) {
-                        validateAndInitializeData();
+                    } catch (err) {
+                        failed = true;
+                        reportReadError(file);
                     }
+                    finish();
                 };
                 reader.readAsText(file);
             }
@@ -233,7 +290,7 @@ function triggerFileInput() {
             const filterSelect = document.getElementById("airportFilter");
             filterSelect.innerHTML = "";
             airportsList.forEach(ap => {
-                filterSelect.innerHTML += `<option value="${ap}">${ap}</option>`;
+                filterSelect.innerHTML += `<option value="${escapeHtml(ap)}">${escapeHtml(ap)}</option>`;
             });
             filterSelect.value = activeAirport;
 

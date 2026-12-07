@@ -6,7 +6,7 @@
 
             let candidateLines = rawSchedule.filter(s => s.Airport_Code === activeAirport && String(s.Position).toUpperCase() === String(targetPosition).toUpperCase());
 
-            const transitions = rawTransition.filter(t => t.From_Department === activeAirport && String(t.Inbound_Outbound).toLowerCase() === 'outbound');
+            const transitions = departuresForAirport(activeAirport);
             const departingEmpIds = new Set(transitions.map(t => t.Title));
 
             candidateLines = candidateLines.filter(line => {
@@ -34,7 +34,7 @@
 
                 lines.forEach(line => {
                     let id = line.Employee_Id;
-                    if (id && promotedEmpIds.has(id)) id = "";
+                    if (id && promotedEmpIds.has(id) && tempSandbox[id]) id = "";
 
                     const assignedPromoId = Object.keys(tempSandbox).find(k => tempSandbox[k] && String(tempSandbox[k].ID) === String(line.ID));
                     if (assignedPromoId) id = assignedPromoId;
@@ -141,7 +141,7 @@ function renderSandbox() {
     if (promoInAirport.length === 0) {
         listContainer.innerHTML = `
             <div class="text-center py-8 text-slate-400 text-xs">
-                No promotions listed for ${activeAirport}.
+                No promotions listed for ${escapeHtml(activeAirport)}.
             </div>
         `;
         document.getElementById("sandboxActiveHeadcount").textContent = "--";
@@ -151,7 +151,7 @@ function renderSandbox() {
         return;
     }
 
-    const transitions = rawTransition.filter(t => t.From_Department === activeAirport && String(t.Inbound_Outbound).toLowerCase() === 'outbound');
+    const transitions = departuresForAirport(activeAirport);
     const departingEmpIds = new Set(transitions.map(t => t.Title));
     let suggestedLineIds = new Set();
 
@@ -170,9 +170,9 @@ function renderSandbox() {
                         <i class="fa-solid fa-id-card-clip text-slate-400 mr-1"></i> Current Schedule Assignment (Pre-Promotion):
                     </span>
                     <div class="grid grid-cols-2 gap-x-4 gap-y-1">
-                        <div>Line: <strong>${currentLine.Bid_Line || 'Unspecified'}</strong></div>
-                        <div>Shift: <strong>${currentLine.Shift_Time || 'Off-Shift'}</strong></div>
-                        <div class="col-span-2">RDO Days: <strong class="text-blue-600">${currentLine.RDO || 'None'}</strong></div>
+                        <div>Line: <strong>${escapeHtml(currentLine.Bid_Line || 'Unspecified')}</strong></div>
+                        <div>Shift: <strong>${escapeHtml(currentLine.Shift_Time || 'Off-Shift')}</strong></div>
+                        <div class="col-span-2">RDO Days: <strong class="text-blue-600">${escapeHtml(currentLine.RDO || 'None')}</strong></div>
                     </div>
                 </div>
             `;
@@ -194,10 +194,10 @@ function renderSandbox() {
                 <div class="bg-emerald-50 border border-emerald-200 rounded-xl p-3 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3">
                     <div class="text-[11px] text-emerald-800 leading-relaxed">
                         <span class="font-bold block text-emerald-900"><i class="fa-solid fa-wand-magic-sparkles"></i> Optimal Shift Recommendation:</span>
-                        Line: <strong>${rec.line.Bid_Line}</strong> (${rec.line.Shift_Time}) • RDO: ${rec.line.RDO}<br>
-                        <span class="text-emerald-700 text-[10px] italic">${rec.reason}</span>
+                        Line: <strong>${escapeHtml(rec.line.Bid_Line)}</strong> (${escapeHtml(rec.line.Shift_Time)}) • RDO: ${escapeHtml(rec.line.RDO)}<br>
+                        <span class="text-emerald-700 text-[10px] italic">${escapeHtml(rec.reason)}</span>
                     </div>
-                    <button onclick="applySandboxRecommendation('${id}', '${rec.line.ID}')" class="bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-[10px] px-3 py-1.5 rounded shadow-sm transition whitespace-nowrap">
+                    <button type="button" data-emp-id="${escapeHtml(id)}" data-line-id="${escapeHtml(rec.line.ID)}" onclick="applySandboxRecommendation(this.dataset.empId, this.dataset.lineId)" class="bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-[10px] px-3 py-1.5 rounded shadow-sm transition whitespace-nowrap">
                         Apply Suggested Shift
                     </button>
                 </div>
@@ -224,10 +224,10 @@ function renderSandbox() {
         let selectHtml = `
             <div class="space-y-1.5 w-full sm:w-80">
                 <label class="text-[11px] font-bold text-slate-500 uppercase tracking-wider block">Assign Promotion Line:</label>
-                <select onchange="handleSandboxSelectionChange('${id}', this.value)" class="w-full bg-white border border-slate-200 rounded-lg px-3 py-2 text-xs font-semibold text-slate-700 outline-none focus:ring-2 focus:ring-blue-500 cursor-pointer">
+                <select data-emp-id="${escapeHtml(id)}" onchange="handleSandboxSelectionChange(this.dataset.empId, this.value)" class="w-full bg-white border border-slate-200 rounded-lg px-3 py-2 text-xs font-semibold text-slate-700 outline-none focus:ring-2 focus:ring-blue-500 cursor-pointer">
                     <option value="">-- Click to Select Line --</option>
                     <option value="GENERATE-NEW" ${sandboxAssignments[id] && String(sandboxAssignments[id].ID) === 'GEN-' + id ? 'selected' : ''}>
-                        ✨ Generate New ${targetPos} Line (0400-1230 M-F)
+                        ✨ Generate New ${escapeHtml(targetPos)} Line (0400-1230 M-F)
                     </option>
         `;
 
@@ -252,8 +252,8 @@ function renderSandbox() {
             let label = `${line.Bid_Line || 'Line'} (${line.Shift_Time || 'Off-Shift'}) • RDO: ${line.RDO || 'TBD'}${tag}`;
 
             selectHtml += `
-                <option value="${line.ID}" ${isCurrentlySelected ? 'selected' : ''} ${isTakenInSandbox && !isCurrentlySelected ? 'disabled' : ''}>
-                    ${label}
+                <option value="${escapeHtml(line.ID)}" ${isCurrentlySelected ? 'selected' : ''} ${isTakenInSandbox && !isCurrentlySelected ? 'disabled' : ''}>
+                    ${escapeHtml(label)}
                 </option>
             `;
         });
@@ -271,13 +271,13 @@ function renderSandbox() {
                             ${emp.Sex === 'M' ? '<i class="fa-solid fa-mars text-blue-500 text-lg"></i>' : '<i class="fa-solid fa-venus text-pink-500 text-lg"></i>'}
                         </div>
                         <div>
-                            <h4 class="font-bold text-slate-900 text-sm">${emp.Proper_Name}</h4>
-                            <p class="text-xs text-slate-400">ID: <span class="font-semibold text-slate-600">${id}</span> • Role: <span class="font-bold text-blue-600 bg-blue-50 px-1.5 py-0.5 rounded text-[10px]">${targetPos}</span></p>
+                            <h4 class="font-bold text-slate-900 text-sm">${escapeHtml(emp.Proper_Name)}</h4>
+                            <p class="text-xs text-slate-400">ID: <span class="font-semibold text-slate-600">${escapeHtml(id)}</span> • Role: <span class="font-bold text-blue-600 bg-blue-50 px-1.5 py-0.5 rounded text-[10px]">${escapeHtml(targetPos)}</span></p>
                         </div>
                     </div>
                     <div class="text-[11px] text-slate-500 grid grid-cols-2 gap-x-4 gap-y-0.5 bg-slate-50 py-1.5 px-3 rounded-lg border border-slate-100">
-                        <div>Entry Date (EOD): <strong class="text-slate-700">${emp.EOD || 'TBD'}</strong></div>
-                        <div>SCD Date: <strong class="text-slate-700">${emp.SCD || 'TBD'}</strong></div>
+                        <div>Entry Date (EOD): <strong class="text-slate-700">${escapeHtml(emp.EOD || 'TBD')}</strong></div>
+                        <div>SCD Date: <strong class="text-slate-700">${escapeHtml(emp.SCD || 'TBD')}</strong></div>
                     </div>
                 </div>
                 <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -337,14 +337,18 @@ function renderSandbox() {
             }
         }
 
-       function handleSandboxSelectionChange(empId, lineId) {
+        function applySandboxRecommendation(empId, lineId) {
+            handleSandboxSelectionChange(empId, lineId);
+        }
+
+        function handleSandboxSelectionChange(empId, lineId) {
     if (!lineId) {
         delete sandboxAssignments[empId];
     } else if (lineId === "GENERATE-NEW") {
         // Find the employee's target promotion details
         const promo = rawPromotion.find(p => p.Title === empId);
         const emp = rawRoster.find(r => r.Title === empId);
-        const targetPos = promo ? (promo.PromoPosition || "LTSO") : (emp ? emp.Position : "LTSO");
+        const targetPos = promo ? (promo.New_Position || "LTSO") : (emp ? emp.Position : "LTSO");
         
         // Save the dynamically generated line into the sandbox state
         sandboxAssignments[empId] = generateCustomPromoLine(empId, targetPos);

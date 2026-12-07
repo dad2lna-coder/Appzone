@@ -12,7 +12,7 @@
                 if (excludeNDO && (String(emp.NDO).trim().toLowerCase() === 'true' || emp.NDO === true)) {
                     shouldExclude = true;
                 }
-                if (excludeInactive && String(emp.Status).trim().toLowerCase() !== 'active') {
+                if (excludeInactive && !isActiveStatus(emp.Status)) {
                     shouldExclude = true;
                 }
 
@@ -61,17 +61,20 @@
                 const isExcluded = excludedEmployeeIds.has(id);
                 const isOnDuty = !isExcluded;
 
+                const statusText = String(emp.Status || "").trim() || "Active";
+                const active = isActiveStatus(emp.Status);
+
                 tbody.innerHTML += `
                     <tr class="hover:bg-slate-50 text-xs">
                         <td class="p-3 text-center">
-                            <input type="checkbox" ${isOnDuty ? 'checked' : ''} onchange="toggleManualDutyStatus('${id}', this.checked)" class="w-4 h-4 text-blue-600 rounded cursor-pointer">
+                            <input type="checkbox" ${isOnDuty ? 'checked' : ''} data-emp-id="${escapeHtml(id)}" onchange="toggleManualDutyStatus(this.dataset.empId, this.checked)" class="w-4 h-4 text-blue-600 rounded cursor-pointer">
                         </td>
-                        <td class="p-3 font-bold text-slate-900">${id}</td>
-                        <td class="p-3 font-semibold text-slate-700">${emp.Proper_Name || 'N/A'}</td>
-                        <td class="p-3"><span class="bg-slate-100 text-slate-700 px-2 py-0.5 rounded font-bold">${emp.Position || 'TSO'}</span></td>
-                        <td class="p-3">${emp.Sex || '-'}</td>
-                        <td class="p-3 font-bold text-slate-500">${emp.NDO || 'False'}</td>
-                        <td class="p-3"><span class="px-2 py-0.5 rounded-full text-[10px] font-bold ${String(emp.Status).toLowerCase() === 'active' ? 'bg-emerald-50 text-emerald-700' : 'bg-amber-50 text-amber-700'}">${emp.Status || 'Active'}</span></td>
+                        <td class="p-3 font-bold text-slate-900">${escapeHtml(id)}</td>
+                        <td class="p-3 font-semibold text-slate-700">${escapeHtml(emp.Proper_Name || 'N/A')}</td>
+                        <td class="p-3"><span class="bg-slate-100 text-slate-700 px-2 py-0.5 rounded font-bold">${escapeHtml(emp.Position || 'TSO')}</span></td>
+                        <td class="p-3">${escapeHtml(emp.Sex || '-')}</td>
+                        <td class="p-3 font-bold text-slate-500">${escapeHtml(emp.NDO || 'False')}</td>
+                        <td class="p-3"><span class="px-2 py-0.5 rounded-full text-[10px] font-bold ${active ? 'bg-emerald-50 text-emerald-700' : 'bg-amber-50 text-amber-700'}">${escapeHtml(statusText)}</span></td>
                     </tr>
                 `;
             });

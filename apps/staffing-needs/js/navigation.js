@@ -83,4 +83,5 @@
             document.getElementById("dashboardSection").classList.add("hidden");
             document.getElementById("airportSelectorContainer").classList.add("hidden");
             document.getElementById("resetDataBtn").classList.add("hidden");
+            resetFileInput();
         }

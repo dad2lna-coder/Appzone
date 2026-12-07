@@ -29,7 +29,7 @@
                 document.getElementById("promoBadge").classList.add("hidden");
             }
 
-            const vacInAirport = rawTransition.filter(t => t.From_Department === activeAirport && String(t.Inbound_Outbound).toLowerCase() === 'outbound');
+            const vacInAirport = departuresForAirport(activeAirport);
             document.getElementById("kpiFutureVacancies").textContent = vacInAirport.length;
             document.getElementById("vacancyBadge").textContent = vacInAirport.length;
             if (vacInAirport.length > 0) {
@@ -83,7 +83,7 @@
             if (unplacedCount > 0) {
                 alerts.push({
                     type: 'warning',
-                    msg: `<strong>Promotion Scheduling:</strong> There are <strong>${unplacedCount}</strong> promoted officers at ${activeAirport} who have not yet been assigned to a target schedule line.`
+                    msg: `<strong>Promotion Scheduling:</strong> There are <strong>${unplacedCount}</strong> promoted officers at ${escapeHtml(activeAirport)} who have not yet been assigned to a target schedule line.`
                 });
             }
 
@@ -164,15 +164,14 @@
             const cards = document.getElementById("transitionCards");
             cards.innerHTML = "";
 
-            const vacInAirport = rawTransition
-                .filter(t => t.From_Department === activeAirport && String(t.Inbound_Outbound).toLowerCase() === 'outbound')
+            const vacInAirport = departuresForAirport(activeAirport)
                 .sort((a,b) => new Date(a.Transition_Date) - new Date(b.Transition_Date))
                 .slice(0, 4);
 
             if (vacInAirport.length === 0) {
                 cards.innerHTML = `
                     <div class="col-span-4 text-center py-6 text-xs text-slate-400">
-                        No upcoming departures listed for ${activeAirport}.
+                        No upcoming departures listed for ${escapeHtml(activeAirport)}.
                     </div>
                 `;
                 return;
@@ -183,15 +182,15 @@
                 cards.innerHTML += `
                     <div class="bg-slate-50 border border-slate-150 rounded-xl p-3.5 space-y-2 hover:shadow-sm transition">
                         <div class="flex justify-between items-start">
-                            <span class="text-xs font-bold text-slate-800">${t.Title}</span>
-                            <span class="bg-slate-200 text-slate-700 text-[10px] font-bold px-1.5 py-0.5 rounded">${emp.Position || 'TSO'}</span>
+                            <span class="text-xs font-bold text-slate-800">${escapeHtml(t.Title)}</span>
+                            <span class="bg-slate-200 text-slate-700 text-[10px] font-bold px-1.5 py-0.5 rounded">${escapeHtml(emp.Position || 'TSO')}</span>
                         </div>
-                        <div class="text-xs font-bold text-slate-900">${emp.Proper_Name || 'Unknown Employee'}</div>
+                        <div class="text-xs font-bold text-slate-900">${escapeHtml(emp.Proper_Name || 'Unknown Employee')}</div>
                         <div class="text-[11px] text-slate-500 flex items-center gap-1">
-                            <i class="fa-solid fa-calendar-day text-blue-500"></i> ${t.Transition_Date || 'TBD'}
+                            <i class="fa-solid fa-calendar-day text-blue-500"></i> ${escapeHtml(t.Transition_Date || 'TBD')}
                         </div>
                         <div class="text-[10px] text-red-600 font-bold bg-red-50 border border-red-100 rounded py-1 px-1.5 text-center mt-1">
-                            <i class="fa-solid fa-person-walking-arrow-right"></i> ${t.Reason || 'Leaving'}
+                            <i class="fa-solid fa-person-walking-arrow-right"></i> ${escapeHtml(t.Reason || 'Leaving')}
                         </div>
                     </div>
                 `;

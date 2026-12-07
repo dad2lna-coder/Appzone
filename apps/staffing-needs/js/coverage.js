@@ -61,11 +61,10 @@ function getStaffCountPerHour(airport, day, positionFilter, appliedSandbox = tru
         let empId = line.Employee_Id; 
         
         if (appliedSandbox) {
-            // Promoted employees vacate their existing lines
-            if (empId && promotedEmpIds.has(empId)) {
+            // Stay on the current line until a new sandbox line is actually assigned.
+            if (empId && promotedEmpIds.has(empId) && sandboxAssignments[empId]) {
                 empId = "";
             }
-            // Promoted employees take up assigned sandbox lines
             const assignedPromoEmpId = Object.keys(sandboxAssignments).find(
                 k => sandboxAssignments[k] && String(sandboxAssignments[k].ID) === String(line.ID)
             );

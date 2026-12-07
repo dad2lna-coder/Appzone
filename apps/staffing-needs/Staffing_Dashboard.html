@@ -4,14 +4,14 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Aviation Security Staffing &amp; Scheduling Dashboard</title>
-    <!-- Tailwind CSS for modern, high-fidelity styling -->
-    <script src="https://cdn.tailwindcss.com"></script>
-    <!-- Chart.js for real-time coverage charts -->
-    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
-    <!-- SheetJS for client-side Excel (.xlsx) parsing -->
-    <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
-    <!-- FontAwesome for professional UI icons -->
-    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <!-- Tailwind CSS 3.4.17 -->
+    <script src="https://cdn.tailwindcss.com/3.4.17" integrity="sha384-igm5BeiBt36UU4gqwWS7imYmelpTsZlQ45FZf+XBn9MuJbn4nQr7yx1yFydocC/K" crossorigin="anonymous"></script>
+    <!-- Chart.js 4.4.8 -->
+    <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.8/dist/chart.umd.min.js" integrity="sha384-T/4KgSWuZEPozpPz7rnnp/5lDSnpY1VPJCojf1S81uTHS1E38qgLfMgVsAeRCWc4" crossorigin="anonymous"></script>
+    <!-- SheetJS 0.20.3 -->
+    <script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js" integrity="sha384-EnyY0/GSHQGSxSgMwaIPzSESbqoOLSexfnSMN2AP+39Ckmn92stwABZynq1JyzdT" crossorigin="anonymous"></script>
+    <!-- Font Awesome 6.5.2 -->
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/css/all.min.css" integrity="sha384-PPIZEGYM1v8zp5Py7UjFb79S58UeqCL9pYVnVPURKEqvioPROaVAJKKLzvH2rDnI" crossorigin="anonymous">
     <link rel="stylesheet" href="css/dashboard.css">
 
 </head>
@@ -26,6 +26,7 @@
             <div>
                 <h1 class="text-xl font-bold tracking-tight">Aviation Security Staffing Dashboard</h1>
                 <p class="text-xs text-slate-400">Roster, Shift Schedules, Promotions, &amp; Vacancy Optimizer</p>
+                <a href="../" class="text-xs text-blue-300 hover:text-white">Back to Appzone</a>
             </div>
         </div>
 
@@ -91,7 +92,7 @@
                 </div>
                 <div>
                     <span class="font-bold block mb-1">Sheet 3: Transition</span>
-                    <p class="text-slate-600 leading-relaxed">Expected columns: <code>Title</code> (Employee ID), <code>Transition_Type</code>, <code>Transition_Date</code>, <code>From_Department</code>, <code>Reason</code>.</p>
+                    <p class="text-slate-600 leading-relaxed">Expected columns: <code>Title</code> (Employee ID), <code>Transition_Type</code>, <code>Transition_Date</code>, <code>From_Department</code>, <code>Inbound_Outbound</code> (Outbound or Inbound), and <code>Reason</code>. If <code>Inbound_Outbound</code> is left off, every row from the airport is treated as a departure.</p>
                 </div>
                 <div>
                     <span class="font-bold block mb-1">Sheet 4: Promotion</span>
