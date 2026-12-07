@@ -1,0 +1,14 @@
+{
+  "id": "staffing-needs",
+  "name": "Staffing Needs",
+  "description": "App to eval transfers and identify scheduling holes",
+  "version": "0.1.0",
+  "status": "Draft",
+  "framework": "svelte",
+  "entry": "index.html",
+  "build": "npm",
+  "created": "2026-12-07",
+  "categories": ["Tools"],
+  "icon": "🧩",
+  "accent": "#7c3aed"
+}
