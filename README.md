@@ -16,7 +16,9 @@ Every app in `apps/` is auto-deployed to GitHub Pages on push to `main` by `.git
 - [Example App](https://dad2lna-coder.github.io/Appzone/example-app/)
 - [Leave Bid](https://dad2lna-coder.github.io/Appzone/leave-bid/)
 - [Memorandum Builder](https://dad2lna-coder.github.io/Appzone/memorandum-builder/)
+- [Rotation Builder](https://dad2lna-coder.github.io/Appzone/rotation-builder/)
 - [Shift Bid Xlsx Converter](https://dad2lna-coder.github.io/Appzone/shift-bid-xlsx-converter/)
+- [Staffing Needs](https://dad2lna-coder.github.io/Appzone/staffing-needs/)
 - [Tsa Airport Seniority List Builder](https://dad2lna-coder.github.io/Appzone/tsa-airport-seniority-list-builder/)
 <!-- APP-LINKS:END -->
 
