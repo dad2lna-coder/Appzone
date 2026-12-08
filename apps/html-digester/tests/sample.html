@@ -1,0 +1,293 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Desk Board</title>
+<script src="https://cdn.jsdelivr.net/npm/dayjs@1.11.13/dayjs.min.js"></script>
+<style>
+  :root { color-scheme: dark; }
+  body { margin: 0; font: 16px/1.4 system-ui, sans-serif; background: #14181f; color: #e7eef8; }
+  header { padding: 16px 20px; border-bottom: 1px solid #2a3342; }
+  main { display: grid; grid-template-columns: 1.4fr 0.8fr; gap: 16px; padding: 16px; }
+  #warn { min-height: 1.2em; color: #ffb4a2; margin: 0 0 8px; }
+  #query { width: 100%; box-sizing: border-box; margin-bottom: 8px; }
+  #board { display: flex; flex-direction: column; gap: 6px; }
+  .row { display: flex; justify-content: space-between; gap: 8px; padding: 8px; background: #1d2430; }
+  .row.selected { outline: 1px solid #8ab4ff; }
+  #detail, #totals { background: #1d2430; padding: 12px; }
+  button { cursor: pointer; }
+</style>
+<script>
+  var APP_BUILD = "sample-1";
+  function pageTitle() {
+    return "Desk Board " + APP_BUILD;
+  }
+</script>
+</head>
+<body>
+<header>
+  <h1 id="title">Desk Board</h1>
+  <p id="stamp"></p>
+</header>
+<main>
+  <section>
+    <p id="warn"></p>
+    <input id="query" type="search" placeholder="Filter" oninput="setQuery(this.value)">
+    <p>
+      <button id="add-btn" type="button" onclick="addPerson()">Add</button>
+      <button id="delete-btn" type="button" onclick="deleteSelected()">Delete</button>
+      <button type="button" onclick="runAction('refresh')">Refresh</button>
+    </p>
+    <div id="board"></div>
+    <p id="totals"></p>
+  </section>
+  <section>
+    <form id="detail-form" onsubmit="return saveDraft()">
+      <h2>Detail</h2>
+      <div id="detail">Select a person.</div>
+      <p>
+        <button type="submit">Save</button>
+        <button type="button" onclick="clearWarning()">Clear warning</button>
+      </p>
+    </form>
+  </section>
+</main>
+<script>
+  var state = {
+    people: [],
+    selectedId: null,
+    query: "",
+    dirty: false,
+    strict: false,
+    debug: false,
+    pinDetail: false,
+    forceRender: false,
+    nextId: 1,
+    draft: null,
+    lastWarning: ""
+  };
+  var AUTOSAVE_MS = 4000;
+
+  function loadSeed() {
+    state.people = [
+      { id: "p1", name: "Ada Lovelace", gate: "A12", note: "Open" },
+      { id: "p2", name: "Grace Hopper", gate: "B4", note: "Briefing" }
+    ];
+    state.nextId = 3;
+    state.selectedId = "p1";
+  }
+
+  function addPerson() {
+    var person = {
+      id: "p" + state.nextId,
+      name: "New person",
+      gate: "",
+      note: ""
+    };
+    state.nextId += 1;
+    state.people.push(person);
+    state.selectedId = person.id;
+    markDirty();
+    refresh();
+  }
+
+  function selectPerson(id) {
+    state.selectedId = id;
+    clearWarning();
+    refresh();
+  }
+
+  function deleteSelected() {
+    if (!state.selectedId) {
+      showWarning("Nothing selected");
+      return;
+    }
+    state.people = state.people.filter(function (person) {
+      return person.id !== state.selectedId;
+    });
+    state.selectedId = state.people.length ? state.people[0].id : null;
+    markDirty();
+    refresh();
+  }
+
+  function saveDraft() {
+    var person = selectedPerson();
+    if (!person) {
+      showWarning("Nothing selected");
+      return false;
+    }
+    var form = document.getElementById("detail-form");
+    var nameInput = form.querySelector("[name=person-name]");
+    var gateInput = form.querySelector("[name=person-gate]");
+    var noteInput = form.querySelector("[name=person-note]");
+    var next = {
+      id: person.id,
+      name: nameInput ? nameInput.value : person.name,
+      gate: gateInput ? gateInput.value : person.gate,
+      note: noteInput ? noteInput.value : person.note
+    };
+    if (!validatePerson(next)) return false;
+    var index = indexOfPerson(person.id);
+    if (index >= 0) state.people[index] = next;
+    state.dirty = false;
+    clearWarning();
+    refresh();
+    return false;
+  }
+
+  function validatePerson(person) {
+    if (!person.name || !person.name.trim()) {
+      showWarning("Name required");
+      return false;
+    }
+    return true;
+  }
+
+  function showWarning(text) {
+    state.lastWarning = text;
+    var el = document.getElementById("warn");
+    if (el) el.textContent = text;
+    if (state.strict) validatePerson(state.draft || { name: "" });
+  }
+
+  function clearWarning() {
+    state.lastWarning = "";
+    var el = document.getElementById("warn");
+    if (el) el.textContent = "";
+  }
+
+  function setQuery(value) {
+    state.query = value || "";
+    refresh();
+  }
+
+  function filteredPeople() {
+    var query = (state.query || "").toLowerCase();
+    return state.people.filter(function (person) {
+      if (!query) return true;
+      return (person.name + " " + person.gate).toLowerCase().indexOf(query) >= 0;
+    });
+  }
+
+  function selectedPerson() {
+    var index = indexOfPerson(state.selectedId);
+    return index >= 0 ? state.people[index] : null;
+  }
+
+  function indexOfPerson(id) {
+    for (var i = 0; i < state.people.length; i += 1) {
+      if (state.people[i].id === id) return i;
+    }
+    return -1;
+  }
+
+  var formatName = function (person) {
+    if (!person) return "";
+    return person.name + (person.gate ? " · " + person.gate : "");
+  };
+
+  function renderBoard() {
+    var board = document.getElementById("board");
+    if (!board) return;
+    var people = filteredPeople();
+    var html = "";
+    for (var i = 0; i < people.length; i += 1) {
+      var person = people[i];
+      var selected = person.id === state.selectedId ? " selected" : "";
+      html += '<div class="row' + selected + '">' +
+        "<span>" + escapeHtml(formatName(person)) + "</span>" +
+        '<button type="button" onclick="selectPerson(\'' + person.id + '\')">Open</button>' +
+        "</div>";
+    }
+    board.innerHTML = html || "<p>No matches.</p>";
+    if (state.pinDetail) highlightSelection();
+  }
+
+  function renderDetail() {
+    var host = document.getElementById("detail");
+    if (!host) return;
+    var person = selectedPerson();
+    if (!person) {
+      host.textContent = "Select a person.";
+      return;
+    }
+    host.innerHTML =
+      '<label>Name <input name="person-name" value="' + escapeHtml(person.name) + '"></label>' +
+      '<label>Gate <input name="person-gate" value="' + escapeHtml(person.gate) + '"></label>' +
+      '<label>Note <input name="person-note" value="' + escapeHtml(person.note) + '"></label>';
+  }
+
+  function updateTotals() {
+    var el = document.getElementById("totals");
+    if (!el) return;
+    var shown = filteredPeople().length;
+    el.textContent = shown + " shown / " + state.people.length + " total" +
+      (state.dirty ? " · unsaved" : "");
+  }
+
+  function highlightSelection() {
+    if (!state.selectedId) return;
+    if (state.forceRender) renderBoard();
+  }
+
+  function refresh() {
+    renderBoard();
+    renderDetail();
+    updateTotals();
+    var stampHost = document.getElementById("stamp");
+    if (stampHost) stampHost.textContent = stamp();
+    var title = document.getElementById("title");
+    if (title) title.textContent = pageTitle();
+  }
+
+  function markDirty() {
+    state.dirty = true;
+    dirtyFlag = true;
+  }
+
+  function scheduleAutosave() {
+    setTimeout("saveDraft()", AUTOSAVE_MS);
+  }
+
+  function runAction(name) {
+    var fn = window[name];
+    if (typeof fn === "function") fn();
+  }
+
+  function debugSnapshot() {
+    if (!state.debug) return "";
+    return eval("state.people.length");
+  }
+
+  function compileGreeting(template) {
+    return new Function("person", "return " + JSON.stringify(template || ""));
+  }
+
+  function legacyPrint() {
+    document.write("<p>legacy</p>");
+  }
+
+  function stamp() {
+    if (typeof dayjs === "function") return dayjs().format("HH:mm");
+    return "time unavailable";
+  }
+
+  function escapeHtml(value) {
+    return String(value == null ? "" : value)
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;");
+  }
+
+  function init() {
+    document.title = pageTitle();
+    loadSeed();
+    refresh();
+    scheduleAutosave();
+  }
+
+  init();
+</script>
+</body>
+</html>
