@@ -1,0 +1,48 @@
+name: Staffing Needs zip
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "apps/staffing-needs/**"
+      - ".github/workflows/staffing-needs-zip.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: staffing-needs-zip
+  cancel-in-progress: false
+
+jobs:
+  zip:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Build zip
+        run: |
+          set -euo pipefail
+          # Tracked files only, with a single staffing-needs/ root.
+          git archive --worktree-attributes --format=zip --prefix=staffing-needs/ -o staffing-needs.zip "HEAD:apps/staffing-needs"
+          unzip -l staffing-needs.zip
+
+      - name: Publish to staffing-needs-latest release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag=staffing-needs-latest
+          notes="staffing-needs zip built from ${GITHUB_SHA::7} on $(date -u +'%Y-%m-%d %H:%M UTC')"
+          if gh release view "$tag" >/dev/null 2>&1; then
+            gh release upload "$tag" staffing-needs.zip --clobber
+            gh release edit "$tag" --notes "$notes" --prerelease
+            gh api -X PATCH "repos/${GITHUB_REPOSITORY}/git/refs/tags/${tag}" -f sha="$GITHUB_SHA" -F force=true >/dev/null
+          else
+            # Prerelease so it never takes over the repo's Latest release.
+            gh release create "$tag" staffing-needs.zip --title "Staffing Needs (latest)" --notes "$notes" --prerelease --target "$GITHUB_SHA"
+          fi

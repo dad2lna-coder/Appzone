@@ -4,6 +4,8 @@ App to eval transfers and identify scheduling holes.
 
 Open [Staffing_Dashboard.html](Staffing_Dashboard.html). That file is markup only. It pulls in `css/dashboard.css` and the scripts below, in this order.
 
+Download: [staffing-needs.zip](https://github.com/dad2lna-coder/Appzone/releases/download/staffing-needs-latest/staffing-needs.zip)
+
 ## Map
 
 ```
