@@ -1,0 +1,50 @@
+name: HTML Digester zip
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "apps/html-digester/**"
+      - ".github/workflows/html-digester-zip.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: html-digester-zip
+  cancel-in-progress: false
+
+jobs:
+  zip:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Build zip
+        run: |
+          set -euo pipefail
+          # Only tracked files, with a single html-digester/ root. export-ignore in
+          # apps/html-digester/.gitattributes drops *.digest/, __pycache__/, *.pyc, snippets/.
+          git archive --worktree-attributes --format=zip --prefix=html-digester/ -o html-digester.zip "HEAD:apps/html-digester"
+          unzip -l html-digester.zip
+
+      - name: Publish to html-digester-latest release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag=html-digester-latest
+          notes="html-digester zip built from ${GITHUB_SHA::7} on $(date -u +'%Y-%m-%d %H:%M UTC')"
+          if gh release view "$tag" >/dev/null 2>&1; then
+            gh release upload "$tag" html-digester.zip --clobber
+            gh release edit "$tag" --notes "$notes" --prerelease
+            # Move the lightweight tag to this commit.
+            gh api -X PATCH "repos/${GITHUB_REPOSITORY}/git/refs/tags/${tag}" -f sha="$GITHUB_SHA" -F force=true >/dev/null
+          else
+            # Prerelease so it never takes over the repo's "Latest" release.
+            gh release create "$tag" html-digester.zip --title "HTML Digester (latest)" --notes "$notes" --prerelease --target "$GITHUB_SHA"
+          fi

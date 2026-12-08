@@ -1,0 +1,15 @@
+# Keep LF everywhere so the tests pass on Windows checkouts (core.autocrlf).
+* text=auto eol=lf
+
+# Tiny placeholder media files in tests: never convert.
+tests/outside.png binary
+tests/relative/fonts/** binary
+tests/relative/img/** binary
+tests/relative/media/** binary
+
+# Leave tool output and caches out of `git archive` zips.
+*.digest/** export-ignore
+**/__pycache__/** export-ignore
+*.pyc export-ignore
+*.pyo export-ignore
+snippets/** export-ignore

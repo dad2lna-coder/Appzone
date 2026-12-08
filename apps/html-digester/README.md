@@ -4,6 +4,8 @@ Local command-line tool. It reads one monolithic `.html` file (inline JS and CSS
 
 It reorganizes the code. It does not rewrite it, and it never modifies the input file. Not a web app: do not add it to the Appzone site.
 
+Download: [html-digester.zip](https://github.com/dad2lna-coder/Appzone/releases/download/html-digester-latest/html-digester.zip)
+
 Needs portable Python and Node.js on `PATH`. No install step. `acorn`, `acorn-walk`, and `tinycss2` are already in `vendor/`.
 
 ## Quick start
