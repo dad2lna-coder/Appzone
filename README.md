@@ -14,6 +14,7 @@ Every app in `apps/` is auto-deployed to GitHub Pages on push to `main` by `.git
 <!-- APP-LINKS:START -->
 - [Appzone index](https://dad2lna-coder.github.io/Appzone/)
 - [Example App](https://dad2lna-coder.github.io/Appzone/example-app/)
+- [Html Digester](https://dad2lna-coder.github.io/Appzone/html-digester/)
 - [Leave Bid](https://dad2lna-coder.github.io/Appzone/leave-bid/)
 - [Memorandum Builder](https://dad2lna-coder.github.io/Appzone/memorandum-builder/)
 - [Rotation Builder](https://dad2lna-coder.github.io/Appzone/rotation-builder/)
