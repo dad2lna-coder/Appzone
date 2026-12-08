@@ -1,0 +1,15 @@
+<!DOCTYPE html>
+<html>
+<head><meta charset="utf-8"><title>module import</title></head>
+<body>
+<script>
+import { helper } from "./helper.js";
+function one() { return helper(1); }
+function two() { return one(); }
+function three() { return two(); }
+function four() { return three(); }
+function five() { return four(); }
+function six() { return five(); }
+six();
+</script>
+</body></html>

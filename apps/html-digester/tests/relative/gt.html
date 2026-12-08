@@ -1,0 +1,19 @@
+<!DOCTYPE html>
+<html>
+<head><meta charset="utf-8"><title>quoted gt</title></head>
+<body>
+<img onclick="if(a>b)go()" src="img/logo.png" alt="">
+<iframe title='x > y' src="frames/inner.html"></iframe>
+<script>
+var a = 2, b = 1;
+function go() {
+  return a > b;
+}
+function one() { return go(); }
+function two() { return one(); }
+function three() { return two(); }
+function four() { return three(); }
+function five() { return four(); }
+five();
+</script>
+</body></html>

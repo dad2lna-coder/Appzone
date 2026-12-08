@@ -3,8 +3,8 @@
 
 Usage:
   python digest.py analyze path\\to\\app.html
-  python digest.py apply path\\to\\app.html
-  python digest.py harvest path\\to\\file-or-folder [--out snippets]
+  python digest.py apply path\\to\\app.html [--force]
+  python digest.py harvest path\\to\\file-or-folder [--out snippets] [--include-vendor] [--include-tests]
 
 The input file is never modified. Output goes in a sibling folder named
 <stem>.digest.
@@ -12,6 +12,7 @@ The input file is never modified. Output goes in a sibling folder named
 
 from __future__ import annotations
 
+import bisect
 import hashlib
 import json
 import math
@@ -90,8 +91,8 @@ LIBRARY_HINTS = [
 USAGE = """\
 usage:
   python digest.py analyze path\\to\\app.html
-  python digest.py apply path\\to\\app.html
-  python digest.py harvest path\\to\\file-or-folder [--out snippets]
+  python digest.py apply path\\to\\app.html [--force]
+  python digest.py harvest path\\to\\file-or-folder [--out snippets] [--include-vendor] [--include-tests]
 """
 
 
@@ -102,10 +103,14 @@ def main(argv: list[str]) -> int:
     if argv[1] == "harvest":
         import harvest
         return harvest.cmd_harvest(argv[2:])
-    if argv[1] not in ("analyze", "apply") or len(argv) != 3:
+    args = argv[2:]
+    force = argv[1] == "apply" and "--force" in args
+    if force:
+        args = [arg for arg in args if arg != "--force"]
+    if argv[1] not in ("analyze", "apply") or len(args) != 1:
         print(USAGE.strip(), file=sys.stderr)
         return 2
-    html_path = Path(argv[2])
+    html_path = Path(args[0])
     if not html_path.is_file():
         print(f"File not found: {html_path}", file=sys.stderr)
         return 2
@@ -114,7 +119,7 @@ def main(argv: list[str]) -> int:
         return 2
     if argv[1] == "analyze":
         return cmd_analyze(html_path)
-    return cmd_apply(html_path)
+    return cmd_apply(html_path, force)
 
 
 def cmd_analyze(html_path: Path) -> int:
@@ -131,6 +136,10 @@ def cmd_analyze(html_path: Path) -> int:
         print(f"Refusing: {refusal}", file=sys.stderr)
         return 2
     model = build_model(html_path, raw, html, doc)
+    refusal = module_refusal(model)
+    if refusal:
+        print(f"Refusing: {refusal}", file=sys.stderr)
+        return 2
     if model["parseErrors"]:
         print("Refusing: an inline script did not parse, so the split would be a guess.", file=sys.stderr)
         for err in model["parseErrors"]:
@@ -167,7 +176,7 @@ def cmd_analyze(html_path: Path) -> int:
     return 0
 
 
-def cmd_apply(html_path: Path) -> int:
+def cmd_apply(html_path: Path, force: bool = False) -> int:
     import emit
 
     if in_digest_dir(html_path):
@@ -184,6 +193,10 @@ def cmd_apply(html_path: Path) -> int:
         print(f"Refusing: {refusal}", file=sys.stderr)
         return 2
     model = build_model(html_path, raw, html, doc)
+    refusal = module_refusal(model)
+    if refusal:
+        print(f"Refusing: {refusal}", file=sys.stderr)
+        return 2
     if model["parseErrors"]:
         print("Refusing: an inline script did not parse, so the split would be a guess.", file=sys.stderr)
         for err in model["parseErrors"]:
@@ -192,6 +205,15 @@ def cmd_apply(html_path: Path) -> int:
     groups_path = digest_dir(html_path) / "groups.json"
     if not groups_path.is_file():
         print(f"Missing {groups_path}. Run analyze first.", file=sys.stderr)
+        return 2
+    edited = emit.edited_outputs(digest_dir(html_path))
+    if edited and not force:
+        print(
+            f"Refusing: {digest_dir(html_path)} was edited after the last apply "
+            f"({', '.join(edited[:5])}{', ...' if len(edited) > 5 else ''}). "
+            "The split files are the source of truth now. Use --force to overwrite them from the original HTML.",
+            file=sys.stderr,
+        )
         return 2
     code = emit.apply_split(html_path, html, doc, model, groups_path)
     after = hashlib.sha256(html_path.read_bytes()).hexdigest()
@@ -239,17 +261,20 @@ class DocumentParser(HTMLParser):
         self.handlers = []
         self.ids = []
         self._open = []
+        self._line_starts = [0]
+
+    def feed(self, data: str) -> None:
+        # HTMLParser counts lines by "\n" only; build the same table once.
+        self._line_starts = [0] + [m.end() for m in re.finditer("\n", self.html)]
+        super().feed(data)
 
     def abspos(self, line: int, offset: int) -> int:
-        idx = 0
-        current = 1
-        while current < line:
-            nl = self.html.find("\n", idx)
-            if nl < 0:
-                return len(self.html)
-            idx = nl + 1
-            current += 1
-        return min(len(self.html), idx + offset)
+        if line - 1 >= len(self._line_starts):
+            return len(self.html)
+        return min(len(self.html), self._line_starts[line - 1] + offset)
+
+    def line_of(self, pos: int) -> int:
+        return bisect.bisect_right(self._line_starts, pos)
 
     def tag_end(self, start: int) -> int:
         quote = ""
@@ -318,7 +343,7 @@ class DocumentParser(HTMLParser):
             item = self._open.pop(index)
             item["end"] = end
             item["code"] = self.html[item["start_end"] + 1:end_start]
-            item["codeLine"] = self.html.count("\n", 0, item["start_end"] + 1) + 1
+            item["codeLine"] = self.line_of(item["start_end"] + 1)
             if tag == "script":
                 self.scripts.append(item)
             else:
@@ -391,6 +416,16 @@ def refusal_reason(doc: dict) -> str | None:
         return (
             "This file looks already split: several <script src> files and only a little inline JS."
         )
+    return None
+
+
+def module_refusal(model: dict) -> str | None:
+    for script in model["scripts"]:
+        if script.get("sourceType") == "module":
+            return (
+                f"Inline script {script['index'] + 1} (line {script['line']}) only parses as an ES module "
+                "(top-level import, export, or await). This tool only splits classic scripts."
+            )
     return None
 
 

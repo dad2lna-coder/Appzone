@@ -283,14 +283,18 @@ function analyzeProgram(code, sourceType, harvest) {
       }
       if (top) {
         inventory.add(node);
-        let sourceStart = parent.start;
-        let sourceEnd = parent.end;
-        if (decl.declarations.length === 1) {
-          sourceStart = decl.start;
-          sourceEnd = decl.end;
-        } else if (decl.declarations[0] === parent) {
-          sourceStart = decl.start;
+        let sourceStart = decl.start;
+        let sourceEnd = decl.end;
+        let sourcePrefix = null;
+        let sourceSuffix = null;
+        let summaryStart = decl.start;
+        if (decl.declarations.length > 1) {
+          // `let a = 1, f = () => {};` -> `let f = () => {};` (own keyword, no other declarators).
+          sourceStart = parent.start;
           sourceEnd = parent.end;
+          sourcePrefix = decl.kind + " ";
+          sourceSuffix = ";";
+          if (decl.declarations[0] !== parent) summaryStart = parent.start;
         }
         meta.set(node, {
           name: parent.id.name,
@@ -298,6 +302,9 @@ function analyzeProgram(code, sourceType, harvest) {
           binding: "var",
           sourceStart: sourceStart,
           sourceEnd: sourceEnd,
+          sourcePrefix: sourcePrefix,
+          sourceSuffix: sourceSuffix,
+          summaryStart: summaryStart,
         });
       }
       return;
@@ -658,11 +665,32 @@ function analyzeProgram(code, sourceType, harvest) {
       record.sourceEnd = info.sourceEnd == null ? node.end : info.sourceEnd;
       record.selectors = facts.selectors || [];
       record.returns = inferReturns(node);
-      record.norm = tokenNorm(code.slice(record.sourceStart, record.sourceEnd));
+      record.summaryStart = info.summaryStart == null ? record.sourceStart : info.summaryStart;
+      if (info.sourcePrefix != null) {
+        record.sourcePrefix = info.sourcePrefix;
+        record.sourceSuffix = info.sourceSuffix || "";
+      }
+      record.norm = tokenNorm(
+        (record.sourcePrefix || "") + code.slice(record.sourceStart, record.sourceEnd) + (record.sourceSuffix || "")
+      );
     }
     functions.push(record);
   }
   functions.sort((a, b) => a.start - b.start || a.name.localeCompare(b.name));
+
+  // acorn offsets count UTF-16 units; Python indexes count code points. Convert before returning.
+  const toIndex = codePointIndexer(code);
+  for (const stmt of statements) {
+    stmt.start = toIndex(stmt.start);
+    stmt.end = toIndex(stmt.end);
+  }
+  for (const record of functions) {
+    record.start = toIndex(record.start);
+    record.end = toIndex(record.end);
+    if (record.sourceStart != null) record.sourceStart = toIndex(record.sourceStart);
+    if (record.sourceEnd != null) record.sourceEnd = toIndex(record.sourceEnd);
+    if (record.summaryStart != null) record.summaryStart = toIndex(record.summaryStart);
+  }
 
   const bindings = [];
   const programMap = scopes.get(ast) || new Map();
@@ -677,6 +705,26 @@ function analyzeProgram(code, sourceType, harvest) {
     functions: functions,
     statements: statements,
   };
+}
+
+function codePointIndexer(code) {
+  if (!/[\uD800-\uDBFF][\uDC00-\uDFFF]/.test(code)) return (offset) => offset;
+  const map = new Int32Array(code.length + 1);
+  let point = 0;
+  for (let i = 0; i < code.length; i++) {
+    map[i] = point;
+    const unit = code.charCodeAt(i);
+    if (unit >= 0xd800 && unit <= 0xdbff && i + 1 < code.length) {
+      const next = code.charCodeAt(i + 1);
+      if (next >= 0xdc00 && next <= 0xdfff) {
+        i++;
+        map[i] = point;
+      }
+    }
+    point++;
+  }
+  map[code.length] = point;
+  return (offset) => map[offset];
 }
 
 function patternNamesList(params, out) {

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -13,6 +14,8 @@ from pathlib import Path
 RESERVED = {"main", "prelude", "js", "index", "styles", "map"}
 GEN_PREFIX = "html-digester-gen:"
 LINE_LIMIT = 1500
+MANIFEST = ".digest-manifest.json"
+APPLY_OUTPUTS = ("index.html", "styles.css", "MAP.md")
 NOT_CHECKED = "not checked: runtime behavior, CSS selector matching. PASS does not mean the app works."
 URL_TAGS = {
     "script": {"src"},
@@ -187,6 +190,7 @@ def apply_split(html_path: Path, html: str, doc: dict, model: dict, groups_path:
         write_exact(out_dir / rel, text)
 
     write_map(out_dir / "MAP.md", html_path, scripts, load_plans, model, warnings)
+    write_manifest(out_dir)
     passed, summary = verify(
         scripts, files, file_strict, slice_home, prelude_names, model,
         new_html, html_path, doc, load_plans, css_text, base_href,
@@ -598,12 +602,54 @@ def find_base_href(html: str) -> str | None:
     return unescape(href).strip()
 
 
+TAG_OPEN = re.compile(r"<(?P<tag>[A-Za-z][\w:-]*)\b")
+
+
+def tag_close(html: str, i: int) -> int:
+    """Index of the ">" that ends a start tag, skipping quoted attribute values."""
+    first = html.find(">", i)
+    if first < 0:
+        return -1
+    after_eq = False
+    n = len(html)
+    while i < n:
+        ch = html[i]
+        if ch == ">":
+            return i
+        if ch == "=":
+            after_eq = True
+        elif after_eq and ch in "\"'":
+            close = html.find(ch, i + 1)
+            if close < 0:
+                return first
+            i = close
+            after_eq = False
+        elif ch not in " \t\r\n\f":
+            after_eq = False
+        i += 1
+    return first
+
+
+def iter_tags(html: str):
+    """Yield (start, end, tag, attrs) for each start tag. A ">" inside quotes does not end the tag."""
+    pos = 0
+    while True:
+        match = TAG_OPEN.search(html, pos)
+        if not match:
+            return
+        close = tag_close(html, match.end())
+        if close < 0:
+            return
+        yield match.start(), close + 1, match.group("tag"), html[match.end():close]
+        pos = close + 1
+
+
 def rewrite_html_urls(html: str) -> str:
-    def rewrite_tag(match: re.Match) -> str:
-        tag = match.group("tag").lower()
-        interesting = attrs_to_rewrite(tag, match.group("attrs"))
+    def rewrite_tag(tag_name: str, tag_attrs: str, original: str) -> str:
+        tag = tag_name.lower()
+        interesting = attrs_to_rewrite(tag, tag_attrs)
         if not interesting:
-            return match.group(0)
+            return original
 
         def rewrite_attr(attr: re.Match) -> str:
             name = attr.group("name").lower()
@@ -625,15 +671,18 @@ def rewrite_html_urls(html: str) -> str:
         attrs = re.sub(
             r"""(?P<name>[A-Za-z_:][\w:.-]*)\s*=\s*(?P<value>"[^"]*"|'[^']*'|[^\s"'>]+)""",
             rewrite_attr,
-            match.group("attrs"),
+            tag_attrs,
         )
-        return "<" + match.group("tag") + attrs + ">"
+        return "<" + tag_name + attrs + ">"
 
-    html = re.sub(
-        r"<(?P<tag>[A-Za-z][\w:-]*)\b(?P<attrs>[^>]*)>",
-        rewrite_tag,
-        html,
-    )
+    parts = []
+    last = 0
+    for start, end, tag_name, tag_attrs in iter_tags(html):
+        parts.append(html[last:start])
+        parts.append(rewrite_tag(tag_name, tag_attrs, html[start:end]))
+        last = end
+    parts.append(html[last:])
+    html = "".join(parts)
 
     def rewrite_style(match: re.Match) -> str:
         return match.group(1) + rewrite_css_urls(match.group(2)) + match.group(3)
@@ -655,15 +704,12 @@ def iter_local_urls(text: str, kind: str):
         for url in css_local_urls(text):
             yield url
         return
-    for match in re.finditer(
-        r"<(?P<tag>[A-Za-z][\w:-]*)\b(?P<attrs>[^>]*)>",
-        text,
-    ):
-        tag = match.group("tag").lower()
-        interesting = attrs_to_rewrite(tag, match.group("attrs"))
+    for _start, _end, tag_name, tag_attrs in iter_tags(text):
+        tag = tag_name.lower()
+        interesting = attrs_to_rewrite(tag, tag_attrs)
         for attr in re.finditer(
             r"""(?P<name>[A-Za-z_:][\w:.-]*)\s*=\s*(?P<value>"[^"]*"|'[^']*'|[^\s"'>]+)""",
-            match.group("attrs"),
+            tag_attrs,
         ):
             name = attr.group("name").lower()
             if name not in interesting:
@@ -735,6 +781,50 @@ def css_local_urls(css: str) -> list[str]:
         if is_local_relative(url):
             urls.append(url)
     return urls
+
+
+def emitted_files(out_dir: Path) -> list[str]:
+    rels = [name for name in APPLY_OUTPUTS if (out_dir / name).is_file()]
+    js_dir = out_dir / "js"
+    if js_dir.is_dir():
+        rels.extend(sorted(f"js/{path.name}" for path in js_dir.iterdir() if path.is_file()))
+    return rels
+
+
+def file_hash(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def write_manifest(out_dir: Path) -> None:
+    files = {rel: file_hash(out_dir / rel) for rel in emitted_files(out_dir)}
+    data = {
+        "note": "Written by apply. apply refuses to overwrite this folder if these files change. Use --force.",
+        "files": files,
+    }
+    write_exact(out_dir / MANIFEST, json.dumps(data, indent=2) + "\n")
+
+
+def edited_outputs(out_dir: Path) -> list[str]:
+    """Split files changed since the last apply. Empty means apply may overwrite."""
+    present = emitted_files(out_dir)
+    manifest_path = out_dir / MANIFEST
+    if not manifest_path.is_file():
+        return [f"{rel} (no {MANIFEST})" for rel in present]
+    try:
+        recorded = json.loads(manifest_path.read_text(encoding="utf-8")).get("files")
+    except (json.JSONDecodeError, OSError, AttributeError):
+        recorded = None
+    if not isinstance(recorded, dict):
+        return [f"{MANIFEST} is unreadable"]
+    edited = []
+    for rel, digest_hash in sorted(recorded.items()):
+        path = out_dir / rel
+        if not path.is_file():
+            edited.append(f"{rel} (deleted)")
+        elif file_hash(path) != digest_hash:
+            edited.append(rel)
+    edited.extend(f"{rel} (added)" for rel in present if rel not in recorded)
+    return edited
 
 
 def write_exact(path: Path, text: str) -> None:

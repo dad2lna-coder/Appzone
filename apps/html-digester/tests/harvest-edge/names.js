@@ -1,0 +1,9 @@
+function con() { return 1; }
+function AUX() { return 2; }
+const nul = () => 3;
+function prn() { return 4; }
+function com1() { return 5; }
+function lpt9() { return 6; }
+function console2() { return 7; }
+function Foo() { return 8; }
+function foo() { return 9; }

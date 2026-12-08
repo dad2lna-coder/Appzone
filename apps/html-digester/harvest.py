@@ -38,6 +38,19 @@ LANGUAGE = {
     "undefined", "unescape",
 }
 
+# Browser globals every page has. They do not make a function less portable.
+WEB_GLOBALS = {
+    "document", "window", "console", "localStorage", "sessionStorage", "fetch", "location", "navigator",
+    "setTimeout", "setInterval", "clearTimeout", "clearInterval", "alert", "confirm", "prompt",
+    "globalThis", "self", "history", "performance", "crypto", "indexedDB", "atob", "btoa",
+    "requestAnimationFrame", "cancelAnimationFrame", "queueMicrotask", "structuredClone",
+    "getComputedStyle", "matchMedia", "AbortController", "Blob", "CustomEvent", "DOMParser", "Event",
+    "File", "FileReader", "FormData", "Headers", "HTMLElement", "Image", "IntersectionObserver",
+    "MutationObserver", "Node", "Request", "ResizeObserver", "Response", "TextDecoder", "TextEncoder",
+    "URL", "URLSearchParams", "WebSocket", "Worker", "XMLHttpRequest",
+}
+BUILT_IN = LANGUAGE | WEB_GLOBALS
+
 VERBS = {
     "add": "Adds",
     "build": "Builds",
@@ -72,10 +85,13 @@ ACRONYMS = {"html": "HTML", "csv": "CSV", "xml": "XML", "json": "JSON", "url": "
 
 HARVEST_KINDS = {"function_declaration", "function_expression", "arrow_function"}
 SKIP_DIRS = {"node_modules", ".git"}
+# Skipped inside a folder input unless --include-vendor / --include-tests. A folder named directly is always read.
+VENDOR_DIRS = {"vendor"}
+TEST_DIRS = {"tests"}
 
 
 def cmd_harvest(argv: list[str]) -> int:
-    out_dir, target, error = parse_args(argv)
+    out_dir, target, error, include = parse_args(argv)
     if error:
         print(digest.USAGE.strip(), file=sys.stderr)
         print(error, file=sys.stderr)
@@ -90,7 +106,7 @@ def cmd_harvest(argv: list[str]) -> int:
         print(f"--out is not a folder: {out_dir}", file=sys.stderr)
         return 2
 
-    files = collect_files(target, out_dir)
+    files = collect_files(target, out_dir, include)
     units = []
     for path in files:
         try:
@@ -129,36 +145,47 @@ def cmd_harvest(argv: list[str]) -> int:
     return 0
 
 
-def parse_args(argv: list[str]) -> tuple[Path, Path | None, str]:
+def parse_args(argv: list[str]) -> tuple[Path, Path | None, str, set[str]]:
     out = Path("snippets")
+    include = set()
     positional = []
     index = 0
     while index < len(argv):
         arg = argv[index]
         if arg == "--out":
             if index + 1 >= len(argv):
-                return out, None, "--out needs a folder."
+                return out, None, "--out needs a folder.", include
             out = Path(argv[index + 1])
             index += 2
             continue
         if arg.startswith("--out="):
             out = Path(arg.split("=", 1)[1] or "")
             if not str(out):
-                return out, None, "--out needs a folder."
+                return out, None, "--out needs a folder.", include
+            index += 1
+            continue
+        if arg in ("--include-vendor", "--include-tests"):
+            include.add(arg[len("--include-"):])
             index += 1
             continue
         if arg.startswith("-"):
-            return out, None, f"Unknown option: {arg}"
+            return out, None, f"Unknown option: {arg}", include
         positional.append(arg)
         index += 1
     if len(positional) != 1:
-        return out, None, "harvest needs one file or folder."
-    return out, Path(positional[0]), ""
+        return out, None, "harvest needs one file or folder.", include
+    return out, Path(positional[0]), "", include
 
 
-def collect_files(target: Path, out_dir: Path) -> list[Path]:
+def collect_files(target: Path, out_dir: Path, include: set[str] | None = None) -> list[Path]:
     if target.is_file():
         return [target]
+    include = include or set()
+    skip = set(SKIP_DIRS)
+    if "vendor" not in include:
+        skip |= VENDOR_DIRS
+    if "tests" not in include:
+        skip |= TEST_DIRS
     out_resolved = out_dir.resolve()
     found = []
     for dirpath, dirnames, filenames in os.walk(target):
@@ -168,7 +195,7 @@ def collect_files(target: Path, out_dir: Path) -> list[Path]:
             continue
         dirnames[:] = [
             name for name in dirnames
-            if name not in SKIP_DIRS
+            if name.lower() not in skip
             and not name.endswith(".digest")
             and (current / name).resolve() != out_resolved
         ]
@@ -205,13 +232,18 @@ def build_hit(path: Path, root: Path, script: dict, code: str, fn: dict) -> dict
         return None
     start = int(fn.get("sourceStart", fn.get("start", 0)))
     end = int(fn.get("sourceEnd", fn.get("end", start)))
-    source, source_at = source_text(code, start, end)
+    if fn.get("sourcePrefix") is not None:
+        start = max(0, min(start, len(code)))
+        source = fn["sourcePrefix"] + code[start:max(start, min(end, len(code)))] + (fn.get("sourceSuffix") or "")
+        source_at = start
+    else:
+        source, source_at = source_text(code, start, end)
     if not source.strip():
         return None
     name = str(fn.get("name") or "").strip()
     if not name:
         return None
-    comment = leading_summary(code, start)
+    comment = leading_summary(code, int(fn.get("summaryStart", start)))
     guessed = comment is None
     what = comment if comment else guess_what(name)
     returns = format_returns(fn.get("returns"))
@@ -302,15 +334,16 @@ def assign_filenames(groups: list[dict]) -> None:
 
 
 def take_filename(used: set[str], base: str) -> str:
-    if base not in used:
-        used.add(base)
+    # used holds lowercase names: Windows treats Foo.js and foo.js as the same file.
+    if base.lower() not in used:
+        used.add(base.lower())
         return base
     stem = base[:-3] if base.endswith(".js") else base
     number = 2
     while True:
         candidate = f"{stem}-{number}.js"
-        if candidate not in used:
-            used.add(candidate)
+        if candidate.lower() not in used:
+            used.add(candidate.lower())
             return candidate
         number += 1
 
@@ -336,10 +369,25 @@ def write_snippets(out_dir: Path, pieces: list[dict]) -> set[Path]:
         for path in folder.glob("*.js"):
             if path.resolve() in written or path.resolve() in inputs:
                 continue
-            path.unlink()
+            if is_old_snippet(path):
+                path.unlink()
         if folder.exists() and not any(folder.iterdir()):
             folder.rmdir()
     return written
+
+
+def is_old_snippet(path: Path) -> bool:
+    """True only for a file an earlier harvest wrote (its header comment). Anything else is left alone."""
+    try:
+        with path.open("rb") as handle:
+            head = handle.read(8192).decode("utf-8", "replace")
+    except OSError:
+        return False
+    end = head.find("\n */\n")
+    if not head.startswith("/* ") or end < 0:
+        return False
+    header = head[:end]
+    return "\n * Portability: " in header and "\n * Source: " in header
 
 
 def write_index(out_dir: Path, pieces: list[dict]) -> None:
@@ -432,13 +480,13 @@ def portability_needs(fn: dict) -> list[str]:
     nested = set(fn.get("nested") or [])
     calls = []
     for item in fn.get("calls") or []:
-        if item in LANGUAGE or item == name or item in nested or item in calls:
+        if item in BUILT_IN or item == name or item in nested or item in calls:
             continue
         calls.append(item)
     callset = set(calls)
     globals_ = []
     for item in list(fn.get("reads") or []) + list(fn.get("writes") or []):
-        if item in LANGUAGE or item == name or item in nested or item in callset or item in globals_:
+        if item in BUILT_IN or item == name or item in nested or item in callset or item in globals_:
             continue
         globals_.append(item)
     selectors = []
@@ -577,11 +625,17 @@ def split_name(name: str) -> list[str]:
     return [part.lower() for part in re.split(r"[^A-Za-z0-9]+", spaced) if part]
 
 
+WINDOWS_RESERVED = re.compile(r"(?i)(con|prn|aux|nul|com[1-9]|lpt[1-9])")
+
+
 def safe_name(name: str) -> str:
     if re.fullmatch(r"[A-Za-z_$][A-Za-z0-9_$]*", name):
-        return name
-    cleaned = re.sub(r"[^A-Za-z0-9_$]+", "_", name).strip("_")
-    return cleaned or "fn"
+        cleaned = name
+    else:
+        cleaned = re.sub(r"[^A-Za-z0-9_$]+", "_", name).strip("_") or "fn"
+    if WINDOWS_RESERVED.fullmatch(cleaned):
+        cleaned = "_" + cleaned
+    return cleaned
 
 
 def app_label(path: Path, root: Path) -> str:

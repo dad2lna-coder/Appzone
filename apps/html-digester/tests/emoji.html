@@ -1,0 +1,20 @@
+<!DOCTYPE html>
+<html>
+<head><meta charset="utf-8"><title>emoji</title></head>
+<body>
+<p id="out"></p>
+<script>
+var banner = "😀 hello 🎉";
+function cheer(name) {
+  return "🎉🎉 " + name + " 😀";
+}
+function plain(x) {
+  return x + 1;
+}
+const wave = (who) => "👋 " + who;
+function show() {
+  document.getElementById("out").textContent = cheer(wave("you")) + plain(1) + banner;
+}
+show();
+</script>
+</body></html>

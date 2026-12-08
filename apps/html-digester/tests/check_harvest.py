@@ -22,7 +22,7 @@ KINDS_HASH = "606876a5e140422e59447c5b75c11e50e8c6f6490d0951a31ff4adde01f2e3e6"
 
 def main() -> None:
     os.chdir(ROOT)
-    checks = [analyze_unchanged, folder_bin, sample_bin, kinds_bin, cli]
+    checks = [analyze_unchanged, folder_bin, sample_bin, kinds_bin, keeps_other_files, skips_vendor_tests, web_globals, emoji_offsets, multi_declarators, windows_names, cli]
     for check in checks:
         check()
         print(f"ok {check.__name__}")
@@ -87,7 +87,7 @@ def folder_bin() -> None:
         assert "Params: s" in label_two[0]
         assert "Portability: standalone" in label_one[0] and "Portability: standalone" in label_two[0]
         panel = read_snippet(out / "dom" / "showPanel.js")
-        assert "Portability: needs: document, #panel" in panel[0]
+        assert "Portability: needs: #panel" in panel[0]
         assert 'document.getElementById("panel")' in panel[1]
         marker = read_snippet(out / "misc" / "marker.js")
         assert "Returns: number" in marker[0]
@@ -149,9 +149,108 @@ def kinds_bin() -> None:
         assert 'return "ok";' in label[1]
         assert "Returns: string" in label[0]
         real = read_snippet(out / "dom" / "real.js")
-        assert "Portability: needs: document, #panel, arrow, label" in real[0]
+        assert "Portability: needs: #panel, arrow, label" in real[0]
         fourth = read_snippet(out / "misc" / "fourth.js")
         assert "Returns: number" in fourth[0]
+
+
+def keeps_other_files() -> None:
+    with tempfile.TemporaryDirectory() as tmp:
+        out = Path(tmp) / "snippets"
+        (out / "text").mkdir(parents=True)
+        (out / "dates").mkdir()
+        mine = out / "text" / "mine.js"
+        mine.write_text("// my own file\nfunction mine() {}\n", encoding="utf-8")
+        alone = out / "dates" / "alone.js"
+        alone.write_text("/* not a snippet */\n", encoding="utf-8")
+        assert harvest.cmd_harvest(["tests/harvest", "--out", str(out)]) == 0
+        stale = out / "misc" / "gone.js"
+        stale.write_text((out / "misc" / "add.js").read_text(encoding="utf-8"), encoding="utf-8")
+        assert harvest.cmd_harvest(["tests/harvest", "--out", str(out)]) == 0
+        assert mine.read_text(encoding="utf-8").startswith("// my own file"), "unrelated .js was deleted"
+        assert alone.is_file(), "folder with an unrelated file was removed"
+        assert not stale.exists(), "old snippet from a previous harvest was not cleaned up"
+        assert (out / "misc" / "add.js").is_file()
+
+
+def skips_vendor_tests() -> None:
+    with tempfile.TemporaryDirectory() as tmp:
+        app = Path(tmp) / "app"
+        for folder, name in (("", "own"), ("vendor", "vendored"), ("tests", "tested"), ("Vendor/deep", "deep")):
+            (app / folder).mkdir(parents=True, exist_ok=True)
+            (app / folder / f"{name}.js").write_text(f"function {name}() {{ return 1; }}\n", encoding="utf-8")
+
+        def names(*flags: str) -> list[str]:
+            out = Path(tmp) / ("out" + "".join(flags))
+            assert harvest.cmd_harvest([str(app), "--out", str(out), *flags]) == 0
+            return sorted(path.stem for path in out.rglob("*.js"))
+
+        assert names() == ["own"], names()
+        assert names("--include-vendor") == ["deep", "own", "vendored"]
+        assert names("--include-tests") == ["own", "tested"]
+        assert names("--include-vendor", "--include-tests") == ["deep", "own", "tested", "vendored"]
+        out = Path(tmp) / "direct"
+        assert harvest.cmd_harvest([str(app / "tests"), "--out", str(out)]) == 0
+        assert [path.stem for path in out.rglob("*.js")] == ["tested"], "a folder named directly must be read"
+
+
+def web_globals() -> None:
+    with tempfile.TemporaryDirectory() as tmp:
+        src = Path(tmp) / "web.js"
+        src.write_text(
+            "var appState = {};\n"
+            "function logIt(x) { console.log(x); localStorage.setItem('k', x); setTimeout(alert, 1); return window.innerWidth; }\n"
+            "function getJson(u) { return fetch(u).then((r) => r.json()); }\n"
+            "function usesState() { return appState.x + document.title; }\n"
+            "function byId() { return document.getElementById('box'); }\n",
+            encoding="utf-8",
+        )
+        out = Path(tmp) / "out"
+        assert harvest.cmd_harvest([str(src), "--out", str(out)]) == 0
+        port = {path.stem: read_snippet(path)[0] for path in out.rglob("*.js")}
+        assert "Portability: standalone" in port["logIt"], port["logIt"]
+        assert "Portability: standalone" in port["getJson"]
+        assert "Portability: needs: appState" in port["usesState"], port["usesState"]
+        assert "Portability: needs: #box" in port["byId"], port["byId"]
+
+
+def emoji_offsets() -> None:
+    with tempfile.TemporaryDirectory() as tmp:
+        out = Path(tmp) / "out"
+        assert harvest.cmd_harvest(["tests/harvest-edge/emoji.js", "--out", str(out)]) == 0
+        after = read_snippet(out / "misc" / "afterEmoji.js")[1]
+        assert after == 'function afterEmoji(x) {\n  return x + "😀🎉";\n}', repr(after)
+        second = read_snippet(out / "misc" / "second.js")[1]
+        assert second == "function second(y) {\n  return y;\n}", repr(second)
+        assert "Source: tests/harvest-edge/emoji.js:7" in read_snippet(out / "misc" / "second.js")[0]
+
+
+def multi_declarators() -> None:
+    with tempfile.TemporaryDirectory() as tmp:
+        out = Path(tmp) / "out"
+        assert harvest.cmd_harvest(["tests/harvest-edge/multi.js", "--out", str(out)]) == 0
+        bodies = {path.stem: read_snippet(path) for path in out.rglob("*.js")}
+        assert bodies["dbl"][1] == "let dbl = (x) => x * 2;", bodies["dbl"][1]
+        assert "Doubles a number." in bodies["dbl"][0]
+        assert bodies["multi"][1] == "var multi = function () { return p; };", bodies["multi"][1]
+        assert "Source: tests/harvest-edge/multi.js:4" in bodies["multi"][0]
+        assert bodies["helper"][1] == "const helper = (x) => x + a;", bodies["helper"][1]
+        assert bodies["solo"][1] == "const solo = (s) => s;", bodies["solo"][1]
+        assert sorted(bodies) == ["dbl", "helper", "multi", "solo"], sorted(bodies)
+
+
+def windows_names() -> None:
+    with tempfile.TemporaryDirectory() as tmp:
+        out = Path(tmp) / "out"
+        assert harvest.cmd_harvest(["tests/harvest-edge/names.js", "--out", str(out)]) == 0
+        files = sorted(path.name for path in out.rglob("*.js"))
+        assert files == sorted([
+            "_con.js", "_AUX.js", "_nul.js", "_prn.js", "_com1.js", "_lpt9.js", "console2.js", "Foo.js", "foo-2.js",
+        ]), files
+        assert len({name.lower() for name in files}) == len(files)
+        index = (out / "INDEX.md").read_text(encoding="utf-8")
+        assert "(misc/_con.js)" in index and "(misc/foo-2.js)" in index
+        assert "function foo()" in read_snippet(out / "misc" / "foo-2.js")[1]
 
 
 def cli() -> None:
