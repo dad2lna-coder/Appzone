@@ -46,17 +46,29 @@ function sheetHas(words, ...needles) {
     return needles.some(word => words.has(word));
 }
 
-// Schedule words win over "staff", so "Staff Schedule" is a schedule, not a roster.
+// When the name has both roster and schedule words, the columns decide.
+// "Employee Lines" with Proper_Name/Sex/EOD is a roster. "Staff Schedule" stays a schedule.
 function classifySheet(sheetName, keys) {
     const words = sheetWords(sheetName);
     const scheduleName = sheetHas(words, "schedule", "shift", "shifts", "bid", "bids", "line", "lines");
-    const rosterName = sheetHas(words, "roster", "employee", "employees", "staff") && !scheduleName;
+    const rosterName = sheetHas(words, "roster", "employee", "employees", "staff");
     const transitionName = sheetHas(words, "transition", "retire", "retirement", "leave", "departure", "departures");
     const promotionName = sheetHas(words, "promotion", "promo", "promotions", "upgrade", "upgrades");
     const rosterKeys = keys.some(k => k.includes("propername") || k.includes("sex") || k.includes("gender") || k === "eod");
-    const scheduleKeys = keys.some(k => k.includes("airportcode") || k.includes("shifttime") || k === "monday" || k === "tuesday");
+    const scheduleKeys = keys.some(k => k.includes("airportcode") || k.includes("shifttime") || ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"].includes(k));
     const transitionKeys = keys.some(k => k.includes("transitiontype") || k.includes("inboundoutbound") || k.includes("separationdate"));
     const promotionKeys = keys.some(k => k.includes("oldposition") || k.includes("newposition") || k.includes("promoposition"));
+
+    if (scheduleName && rosterName) {
+        if (rosterKeys && !scheduleKeys) return "roster";
+        if (scheduleKeys && !rosterKeys) return "schedule";
+        if (rosterKeys && scheduleKeys) {
+            if (sheetHas(words, "schedule", "shift", "shifts", "bid", "bids")) return "schedule";
+            return "roster";
+        }
+        if (sheetHas(words, "schedule", "shift", "shifts", "bid", "bids")) return "schedule";
+        return "roster";
+    }
 
     if (scheduleName || (scheduleKeys && !rosterName && !transitionName && !promotionName)) return "schedule";
     if (rosterName || rosterKeys) return "roster";
@@ -132,6 +144,11 @@ function classifySheet(sheetName, keys) {
 
             usedSheets.add(sheetName);
         });
+
+        if (usedSheets.size === 0) {
+            reportReadError(file);
+            return;
+        }
 
         // Index fallback only uses a sheet that was not already classified.
         const takeUnused = (index) => {
