@@ -37,3 +37,12 @@ Output is a sibling folder named `app.digest`. `groups.json` maps each function 
 | `MAP.md` | Short index: each file, its functions, the globals it uses, the DOM ids it touches. |
 
 `apply` checks that every original function and top-level statement landed in exactly one file, and that referenced functions and globals still exist. It prints `verify: PASS` or `verify: FAIL`. A file that already loads most of its code from `<script src>` is refused.
+
+## Harvest
+
+```bat
+python digest.py harvest C:\apps\my-app --out snippets
+```
+
+Writes one unchanged function per file under `snippets/<category>/`, plus `snippets/INDEX.md`, so you can copy a function into another app. Nothing is imported.
+

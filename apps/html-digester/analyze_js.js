@@ -167,7 +167,7 @@ function domApi(callee) {
   return null;
 }
 
-function analyzeProgram(code, sourceType) {
+function analyzeProgram(code, sourceType, harvest) {
   const ast = acorn.parse(code, Object.assign({}, PARSE, { sourceType: sourceType }));
   const scopes = new WeakMap();
 
@@ -231,10 +231,22 @@ function analyzeProgram(code, sourceType) {
 
   walk.ancestor(ast, {
     FunctionDeclaration(node, _state, ancestors) {
+      if (!node.id) return;
       const parent = ancestors[ancestors.length - 2];
-      if (parent && parent.type === "Program" && node.id) {
+      let top = parent && parent.type === "Program";
+      if (!top && harvest && parent && (parent.type === "ExportNamedDeclaration" || parent.type === "ExportDefaultDeclaration")) {
+        const owner = ancestors[ancestors.length - 3];
+        top = !!(owner && owner.type === "Program");
+      }
+      if (top) {
         inventory.add(node);
-        meta.set(node, { name: node.id.name, kind: "function_declaration" });
+        meta.set(node, {
+          name: node.id.name,
+          kind: "function_declaration",
+          binding: "function",
+          sourceStart: node.start,
+          sourceEnd: node.end,
+        });
       }
     },
     FunctionExpression(node, _state, ancestors) {
@@ -264,9 +276,29 @@ function analyzeProgram(code, sourceType) {
     if (parent.type === "VariableDeclarator" && parent.init === node && parent.id && parent.id.type === "Identifier") {
       const decl = ancestors[ancestors.length - 3];
       const owner = ancestors[ancestors.length - 4];
-      if (decl && decl.type === "VariableDeclaration" && owner && owner.type === "Program") {
+      let top = decl && decl.type === "VariableDeclaration" && owner && owner.type === "Program";
+      if (!top && harvest && decl && decl.type === "VariableDeclaration" && owner && owner.type === "ExportNamedDeclaration") {
+        const exported = ancestors[ancestors.length - 5];
+        top = !!(exported && exported.type === "Program");
+      }
+      if (top) {
         inventory.add(node);
-        meta.set(node, { name: parent.id.name, kind: kind });
+        let sourceStart = parent.start;
+        let sourceEnd = parent.end;
+        if (decl.declarations.length === 1) {
+          sourceStart = decl.start;
+          sourceEnd = decl.end;
+        } else if (decl.declarations[0] === parent) {
+          sourceStart = decl.start;
+          sourceEnd = parent.end;
+        }
+        meta.set(node, {
+          name: parent.id.name,
+          kind: kind,
+          binding: "var",
+          sourceStart: sourceStart,
+          sourceEnd: sourceEnd,
+        });
       }
       return;
     }
@@ -276,7 +308,13 @@ function analyzeProgram(code, sourceType) {
       const name = assignedName(parent.left);
       if (name && expr && expr.type === "ExpressionStatement" && owner && owner.type === "Program") {
         inventory.add(node);
-        meta.set(node, { name: name, kind: kind });
+        meta.set(node, {
+          name: name,
+          kind: kind,
+          binding: "assign",
+          sourceStart: node.start,
+          sourceEnd: node.end,
+        });
       }
     }
   }
@@ -416,6 +454,10 @@ function analyzeProgram(code, sourceType) {
       return;
     }
     for (const id of idsFromDomArg(api, text)) addUnique(facts.domIds, id);
+    if (harvest && text != null && (api === "querySelector" || api === "querySelectorAll")) {
+      if (!facts.selectors) facts.selectors = [];
+      addUnique(facts.selectors, text);
+    }
   }
 
   function noteTimer(callNode, facts, ancestors) {
@@ -593,7 +635,7 @@ function analyzeProgram(code, sourceType) {
     if (!info) continue;
     const params = [];
     patternNamesList(node.params || [], params);
-    functions.push({
+    const record = {
       name: info.name,
       kind: info.kind,
       start: node.start,
@@ -609,7 +651,16 @@ function analyzeProgram(code, sourceType) {
       dynamic: facts.dynamic,
       memberCalls: facts.memberCalls,
       nested: nestedNames(node),
-    });
+    };
+    if (harvest) {
+      record.binding = info.binding || "";
+      record.sourceStart = info.sourceStart == null ? node.start : info.sourceStart;
+      record.sourceEnd = info.sourceEnd == null ? node.end : info.sourceEnd;
+      record.selectors = facts.selectors || [];
+      record.returns = inferReturns(node);
+      record.norm = tokenNorm(code.slice(record.sourceStart, record.sourceEnd));
+    }
+    functions.push(record);
   }
   functions.sort((a, b) => a.start - b.start || a.name.localeCompare(b.name));
 
@@ -632,12 +683,116 @@ function patternNamesList(params, out) {
   for (const param of params) patternNames(param, out);
 }
 
-function analyzeCode(code) {
+function exprKind(node) {
+  if (!node) return "undefined";
+  if (node.type === "ParenthesizedExpression") return exprKind(node.expression);
+  if (node.type === "Literal") {
+    if (node.value === null) return "null";
+    if (node.regex) return "regexp";
+    const kind = typeof node.value;
+    if (kind === "string" || kind === "number" || kind === "boolean") return kind;
+    return null;
+  }
+  if (node.type === "TemplateLiteral") return "string";
+  if (node.type === "ArrayExpression") return "array";
+  if (node.type === "ObjectExpression") return "object";
+  if (node.type === "Identifier" && node.name === "undefined") return "undefined";
+  if (node.type === "UnaryExpression" && node.operator === "void") return "undefined";
+  if (node.type === "BinaryExpression" && node.operator === "+") {
+    const left = exprKind(node.left);
+    const right = exprKind(node.right);
+    if (left === "string" || right === "string") return "string";
+    if (left === "number" && right === "number") return "number";
+    return null;
+  }
+  if (node.type === "BinaryExpression" && "-*/%**&|^".includes(node.operator)) return "number";
+  if (node.type === "BinaryExpression" && ["<<", ">>", ">>>"].includes(node.operator)) return "number";
+  return null;
+}
+
+function flattenReturn(expr) {
+  if (!expr) return ["undefined"];
+  if (expr.type === "ParenthesizedExpression") return flattenReturn(expr.expression);
+  if (expr.type === "ConditionalExpression") {
+    const left = flattenReturn(expr.consequent);
+    const right = flattenReturn(expr.alternate);
+    if (!left || !right) return null;
+    return left.concat(right);
+  }
+  if (expr.type === "SequenceExpression" && expr.expressions.length) {
+    return flattenReturn(expr.expressions[expr.expressions.length - 1]);
+  }
+  if (expr.type === "BinaryExpression" && expr.operator === "+") {
+    const left = flattenReturn(expr.left);
+    const right = flattenReturn(expr.right);
+    if ((left && left.indexOf("string") >= 0) || (right && right.indexOf("string") >= 0)) return ["string"];
+    if (left && right && left.every((kind) => kind === "number") && right.every((kind) => kind === "number")) {
+      return ["number"];
+    }
+    return null;
+  }
+  const kind = exprKind(expr);
+  return kind ? [kind] : null;
+}
+
+function inferReturns(fnNode) {
+  const kinds = [];
+  let unknown = false;
+  let saw = false;
+  function add(kind) {
+    if (kind && kinds.indexOf(kind) < 0) kinds.push(kind);
+  }
+  function note(expr) {
+    saw = true;
+    const found = flattenReturn(expr);
+    if (!found) {
+      unknown = true;
+      return;
+    }
+    for (const kind of found) add(kind);
+  }
+  function walkBody(node) {
+    if (!node || typeof node.type !== "string") return;
+    if (isFunctionNode(node)) return;
+    if (node.type === "ReturnStatement") note(node.argument);
+    for (const key of Object.keys(node)) {
+      if (key === "loc" || key === "range" || key === "start" || key === "end") continue;
+      const child = node[key];
+      if (!child || typeof child !== "object") continue;
+      if (Array.isArray(child)) {
+        for (const item of child) if (item && typeof item.type === "string") walkBody(item);
+      } else if (typeof child.type === "string") walkBody(child);
+    }
+  }
+  if (fnNode.type === "ArrowFunctionExpression" && fnNode.body && fnNode.body.type !== "BlockStatement") {
+    note(fnNode.body);
+  } else if (fnNode.body) {
+    walkBody(fnNode.body);
+  }
+  return { saw: saw, unknown: unknown, kinds: kinds };
+}
+
+function tokenNorm(code) {
   try {
-    return analyzeProgram(code, "script");
+    const keys = [];
+    const tokenizer = acorn.tokenizer(code, PARSE);
+    while (true) {
+      const token = tokenizer.getToken();
+      if (token.type === acorn.tokTypes.eof || token.type.label === "eof") break;
+      keys.push(token.type.label + ":" + (token.value == null ? "" : String(token.value)));
+    }
+    return keys.join("\n");
+  } catch (err) {
+    return "";
+  }
+}
+
+function analyzeCode(code, harvest) {
+  try {
+    return analyzeProgram(code, "script", harvest);
   } catch (scriptError) {
     try {
-      const result = analyzeProgram(code, "module");
+      const result = analyzeProgram(code, "module", harvest);
       result.sourceType = "module";
       return result;
     } catch (moduleError) {
@@ -732,9 +887,10 @@ function pushTo(set) {
 }
 
 function analyze(request) {
+  const harvest = !!request.harvest;
   return {
     scripts: (request.scripts || []).map((script) => {
-      const result = analyzeCode(String(script.code || ""));
+      const result = analyzeCode(String(script.code || ""), harvest);
       result.id = script.id;
       return result;
     }),

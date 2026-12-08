@@ -4,6 +4,7 @@
 Usage:
   python digest.py analyze path\\to\\app.html
   python digest.py apply path\\to\\app.html
+  python digest.py harvest path\\to\\file-or-folder [--out snippets]
 
 The input file is never modified. Output goes in a sibling folder named
 <stem>.digest.
@@ -90,6 +91,7 @@ USAGE = """\
 usage:
   python digest.py analyze path\\to\\app.html
   python digest.py apply path\\to\\app.html
+  python digest.py harvest path\\to\\file-or-folder [--out snippets]
 """
 
 
@@ -97,6 +99,9 @@ def main(argv: list[str]) -> int:
     if len(argv) < 2 or argv[1] in ("-h", "--help"):
         print(USAGE.strip())
         return 0 if len(argv) > 1 else 2
+    if argv[1] == "harvest":
+        import harvest
+        return harvest.cmd_harvest(argv[2:])
     if argv[1] not in ("analyze", "apply") or len(argv) != 3:
         print(USAGE.strip(), file=sys.stderr)
         return 2
@@ -389,7 +394,7 @@ def refusal_reason(doc: dict) -> str | None:
     return None
 
 
-def run_js_analyzer(scripts: list[dict], handlers: list[dict]) -> dict:
+def run_js_analyzer(scripts: list[dict], handlers: list[dict], harvest: bool = False) -> dict:
     if not JS_ANALYZER.is_file():
         raise SystemExit(f"Missing {JS_ANALYZER}")
     payload = {
@@ -399,6 +404,8 @@ def run_js_analyzer(scripts: list[dict], handlers: list[dict]) -> dict:
             for index, handler in enumerate(handlers)
         ],
     }
+    if harvest:
+        payload["harvest"] = True
     try:
         proc = subprocess.run(
             ["node", str(JS_ANALYZER)],
