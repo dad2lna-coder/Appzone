@@ -113,20 +113,33 @@ def main(argv: list[str]) -> int:
 
 
 def cmd_analyze(html_path: Path) -> int:
+    if in_digest_dir(html_path):
+        print(
+            "Refusing: this file is inside a .digest folder. Use the original HTML, not the split output.",
+            file=sys.stderr,
+        )
+        return 2
     raw, html = read_html(html_path)
     doc = parse_html(html)
     refusal = refusal_reason(doc)
+    if refusal:
+        print(f"Refusing: {refusal}", file=sys.stderr)
+        return 2
     model = build_model(html_path, raw, html, doc)
+    if model["parseErrors"]:
+        print("Refusing: an inline script did not parse, so the split would be a guess.", file=sys.stderr)
+        for err in model["parseErrors"]:
+            print(f"  script {err['script']} (line {err['line']}): {err['message']}", file=sys.stderr)
+        return 2
     out_dir = digest_dir(html_path)
     out_dir.mkdir(parents=True, exist_ok=True)
     (out_dir / "analysis.json").write_text(json.dumps(model, indent=2) + "\n", encoding="utf-8")
     (out_dir / "report.md").write_text(render_report(model), encoding="utf-8")
     groups = {
         "note": (
-            "Function name -> module name. Move names between modules if you want, "
-            "then run apply. Do not use the module names main or prelude. "
-            "Function declarations are moved into those files. Function expressions "
-            "stay in main.js so startup order does not change."
+            "Function name -> module name. Move function declarations between modules, then run apply. "
+            "prelude is reserved. main means the statement stays in main.js. "
+            "Function expressions, arrows, and classes are always main."
         ),
         "sourceHash": hashlib.sha256(raw).hexdigest(),
         "assignments": model["groups"],
@@ -135,21 +148,21 @@ def cmd_analyze(html_path: Path) -> int:
     print(f"Wrote {out_dir / 'report.md'}")
     print(f"Wrote {out_dir / 'analysis.json'}")
     print(f"Wrote {out_dir / 'groups.json'}")
-    if refusal:
-        print(f"Note: apply will refuse this file. {refusal}")
-        return 0
-    if model["parseErrors"]:
-        print("Note: a script failed to parse. apply will refuse until that is fixed.")
-    else:
-        modules = sorted(set(model["groups"].values()))
-        print(f"Proposed {len(modules)} module(s): {', '.join(modules) if modules else '(none)'}")
-        print("Edit groups.json, then run apply.")
+    modules = sorted(set(model["groups"].values()))
+    print(f"Proposed {len(modules)} module(s): {', '.join(modules) if modules else '(none)'}")
+    print("Edit groups.json, then run apply.")
     return 0
 
 
 def cmd_apply(html_path: Path) -> int:
     import emit
 
+    if in_digest_dir(html_path):
+        print(
+            "Refusing: this file is inside a .digest folder. Use the original HTML, not the split output.",
+            file=sys.stderr,
+        )
+        return 2
     raw, html = read_html(html_path)
     before = hashlib.sha256(raw).hexdigest()
     doc = parse_html(html)
@@ -179,6 +192,10 @@ def digest_dir(html_path: Path) -> Path:
     return html_path.parent / f"{html_path.stem}.digest"
 
 
+def in_digest_dir(path: Path) -> bool:
+    return any(parent.name.endswith(".digest") for parent in path.resolve().parents)
+
+
 def read_html(path: Path) -> tuple[bytes, str]:
     raw = path.read_bytes()
     if raw.startswith(b"\xef\xbb\xbf"):
@@ -186,7 +203,7 @@ def read_html(path: Path) -> tuple[bytes, str]:
     try:
         return raw, raw.decode("utf-8")
     except UnicodeDecodeError:
-        return raw, raw.decode("latin-1")
+        return raw, raw.decode("cp1252")
 
 
 class DocumentParser(HTMLParser):
@@ -813,10 +830,17 @@ def css_summary(doc: dict) -> dict:
     }
 
 
+STAYS_IN_MAIN = {"function_expression", "arrow_function", "class_declaration", "class_expression"}
+
+
 def propose_groups(functions: list[dict]) -> tuple[dict, list[dict]]:
     by_script = defaultdict(list)
+    pinned = []
     for fn in functions:
-        by_script[fn["script"]].append(fn)
+        if fn["kind"] in STAYS_IN_MAIN:
+            pinned.append(fn)
+        else:
+            by_script[fn["script"]].append(fn)
     assignments = {}
     meta = []
     used = set()
@@ -835,9 +859,21 @@ def propose_groups(functions: list[dict]) -> tuple[dict, list[dict]]:
                 "lines": sum(fn["lines"] for fn in cluster),
                 "purpose": purpose_for(cluster),
             })
+    if pinned:
+        ordered_pinned = sorted(pinned, key=lambda item: (item["script"], item["line"], item["name"]))
+        meta.append({
+            "module": "main",
+            "script": ordered_pinned[0]["script"],
+            "functions": [fn["name"] for fn in ordered_pinned],
+            "lines": sum(fn["lines"] for fn in ordered_pinned),
+            "purpose": "Stays in main.js. Function expressions, arrows, and classes are not moved.",
+        })
     ordered = {}
     for fn in sorted(functions, key=lambda item: (item["script"], item["line"], item["name"])):
-        ordered[fn["name"]] = assignments.get(fn["name"], "unassigned")
+        if fn["kind"] in STAYS_IN_MAIN:
+            ordered[fn["name"]] = "main"
+        else:
+            ordered[fn["name"]] = assignments.get(fn["name"], "unassigned")
     return ordered, meta
 
 
@@ -1011,7 +1047,7 @@ def render_report(model: dict) -> str:
                 f"| {group['module']} | {group['lines']} | {cell(', '.join(group['functions']))} | {cell(group['purpose'])} |"
             )
         lines.append("")
-        lines.append("Edit `groups.json` before apply. Names map to modules. `main` and `prelude` are reserved.")
+        lines.append("Edit `groups.json` before apply. `main` keeps a function in main.js. `prelude` is reserved.")
     lines.append("")
     lines.append("## Functions")
     lines.append("")

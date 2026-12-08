@@ -243,6 +243,16 @@ function analyzeProgram(code, sourceType) {
     ArrowFunctionExpression(node, _state, ancestors) {
       tagExprFunction(node, ancestors, "arrow_function");
     },
+    ClassDeclaration(node, _state, ancestors) {
+      const parent = ancestors[ancestors.length - 2];
+      if (parent && parent.type === "Program" && node.id && node.id.name) {
+        inventory.add(node);
+        meta.set(node, { name: node.id.name, kind: "class_declaration" });
+      }
+    },
+    ClassExpression(node, _state, ancestors) {
+      tagExprFunction(node, ancestors, "class_expression");
+    },
   });
 
   function tagExprFunction(node, ancestors, kind) {

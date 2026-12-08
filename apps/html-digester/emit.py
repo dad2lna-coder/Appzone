@@ -5,9 +5,21 @@ from __future__ import annotations
 import json
 import re
 from collections import defaultdict
+from html import unescape
 from pathlib import Path
 
 RESERVED = {"main", "prelude", "js", "index", "styles", "map"}
+GEN_PREFIX = "html-digester-gen:"
+LINE_LIMIT = 1500
+NOT_CHECKED = "not checked: runtime behavior, CSS selector matching. PASS does not mean the app works."
+URL_TAGS = {
+    "script": {"src"},
+    "link": {"href"},
+    "img": {"src", "srcset"},
+    "source": {"src", "srcset"},
+    "video": {"src"},
+    "audio": {"src"},
+}
 
 
 def apply_split(html_path: Path, html: str, doc: dict, model: dict, groups_path: Path) -> int:
@@ -86,7 +98,7 @@ def apply_split(html_path: Path, html: str, doc: dict, model: dict, groups_path:
                 f'Module {module} mixes strict and non-strict scripts. No extra "use strict" was added.'
             )
         rel = f"js/{module}.js"
-        body = "".join(piece["text"] for piece in pieces)
+        body = join_statement_text([piece["text"] for piece in pieces])
         text, added = emit_file(rel, body, strict and not directive_present(body), False)
         files[rel] = text
         file_strict[rel] = added
@@ -123,7 +135,7 @@ def apply_split(html_path: Path, html: str, doc: dict, model: dict, groups_path:
         ]
         if main_pieces:
             rel = "js/main.js" if len(scripts) == 1 else f"js/main-{script['index'] + 1}.js"
-            body = "".join(piece["text"] for piece in main_pieces)
+            body = join_statement_text([piece["text"] for piece in main_pieces])
             text, added = emit_file(rel, body, script["strict"] and not directive_present(body), False)
             files[rel] = text
             file_strict[rel] = added
@@ -136,11 +148,20 @@ def apply_split(html_path: Path, html: str, doc: dict, model: dict, groups_path:
     warnings.extend(css_warnings)
     replacements = [(start, end, "") for start, end in style_spans]
     for script, rels in zip(inline, load_plans):
-        tags = "\n".join(f'<script src="{rel}"></script>' for rel in rels)
+        tags = "\n".join(f'<script src="{GEN_PREFIX}{rel}"></script>' for rel in rels)
         replacements.append((script["start"], script["end"], tags))
     new_html = apply_replacements(html, replacements)
+    new_html = ensure_utf8_meta(new_html)
     if css_text is not None:
-        new_html = insert_css_link(new_html, '<link rel="stylesheet" href="styles.css">')
+        new_html = insert_css_link(new_html, f'<link rel="stylesheet" href="{GEN_PREFIX}styles.css">')
+        css_text = rewrite_css_urls(css_text)
+    new_html = rewrite_html_urls(new_html)
+    new_html = new_html.replace(GEN_PREFIX, "")
+
+    for rel, text in files.items():
+        count = len(text.splitlines())
+        if count > LINE_LIMIT:
+            warnings.append(f"{rel} is {count} lines (over about {LINE_LIMIT}).")
 
     write_exact(out_dir / "index.html", new_html)
     css_path = out_dir / "styles.css"
@@ -153,7 +174,10 @@ def apply_split(html_path: Path, html: str, doc: dict, model: dict, groups_path:
         write_exact(out_dir / rel, text)
 
     write_map(out_dir / "MAP.md", html_path, scripts, load_plans, model, warnings)
-    passed, summary = verify(scripts, files, file_strict, slice_home, prelude_names, model, new_html)
+    passed, summary = verify(
+        scripts, files, file_strict, slice_home, prelude_names, model,
+        new_html, html_path, doc, load_plans, css_text,
+    )
     for warning in warnings:
         print(f"warning: {warning}")
     print(summary)
@@ -182,13 +206,35 @@ def build_slices(code: str, statements: list[dict]) -> list[dict]:
     return slices
 
 
+def needs_semicolon(text: str) -> bool:
+    stripped = text.rstrip()
+    return bool(stripped) and stripped[-1] not in ";}"
+
+
+def semicolon_line(text: str) -> str:
+    newline = "\r\n" if "\r\n" in text else "\n"
+    return newline + ";" + newline
+
+
+def join_statement_text(parts: list[str]) -> str:
+    if not parts:
+        return ""
+    chunks = [parts[0]]
+    for part in parts[1:]:
+        if needs_semicolon(chunks[-1]):
+            chunks.append(semicolon_line(chunks[-1]))
+        chunks.append(part)
+    return "".join(chunks)
+
+
 def module_for(piece: dict, assignments: dict, warnings: list[str]) -> str:
     stmt = piece["stmt"]
     if not stmt:
         return "main"
     functions = stmt.get("functions") or []
-    if piece["hoistable"] and functions:
-        name = functions[0]["name"]
+    declarations = [fn for fn in functions if fn.get("kind") == "function_declaration"]
+    if piece["hoistable"] and declarations and len(declarations) == len(functions):
+        name = declarations[0]["name"]
         if name not in assignments:
             warnings.append(f"{name} is not in groups.json. Placed in unassigned.js.")
             return "unassigned"
@@ -196,15 +242,20 @@ def module_for(piece: dict, assignments: dict, warnings: list[str]) -> str:
         if raw == "main":
             return "main"
         return sanitize_module(raw)
-    if functions:
-        name = functions[0]["name"]
-        wanted = assignments.get(name)
-        if wanted and sanitize_module(str(wanted)) not in {"main", "unassigned"}:
-            kind = functions[0].get("kind", "function").replace("_", " ")
-            warnings.append(
-                f"{name} is a {kind}, so its statement stayed in main.js to keep execution order. "
-                f"groups.json says {wanted}."
-            )
+    for fn in functions:
+        if fn.get("kind") == "function_declaration":
+            continue
+        wanted = assignments.get(fn["name"])
+        if wanted is None:
+            continue
+        raw = str(wanted).strip().lower()
+        if raw in {"", "main"}:
+            continue
+        kind = fn.get("kind", "function").replace("_", " ")
+        warnings.append(
+            f"{fn['name']} is a {kind}, so its statement stayed in main.js to keep execution order. "
+            f"groups.json says {wanted}."
+        )
     return "main"
 
 
@@ -315,6 +366,270 @@ def insert_css_link(html: str, link: str) -> str:
     return html[:head.end()] + "\n" + link + html[head.end():]
 
 
+def ensure_utf8_meta(html: str) -> str:
+    head = re.search(r"<head\b[^>]*>", html, flags=re.IGNORECASE)
+    if not head:
+        snippet = '<head>\n<meta charset="utf-8">\n</head>'
+        html_tag = re.search(r"<html\b[^>]*>", html, flags=re.IGNORECASE)
+        if html_tag:
+            return html[:html_tag.end()] + "\n" + snippet + html[html_tag.end():]
+        return snippet + "\n" + html
+    close = re.search(r"</head\s*>", html[head.end():], flags=re.IGNORECASE)
+    if not close:
+        return html[:head.end()] + rewrite_meta_region(html[head.end():])
+    region_end = head.end() + close.start()
+    return html[:head.end()] + rewrite_meta_region(html[head.end():region_end]) + html[region_end:]
+
+
+def rewrite_meta_region(region: str) -> str:
+    kept_utf8 = False
+
+    def repl(match: re.Match) -> str:
+        nonlocal kept_utf8
+        tag = match.group(0)
+        attrs = meta_attrs(tag)
+        if attrs.get("http-equiv", "").strip().lower() == "content-type":
+            return ""
+        if "charset" in attrs:
+            if is_utf8_charset(attrs["charset"]) and not kept_utf8:
+                kept_utf8 = True
+                return tag
+            return ""
+        return tag
+
+    updated = re.sub(r"<meta\b[^>]*>", repl, region, flags=re.IGNORECASE)
+    if not kept_utf8:
+        updated = '\n<meta charset="utf-8">' + updated
+    return updated
+
+
+def meta_attrs(tag: str) -> dict[str, str]:
+    attrs = {}
+    for match in re.finditer(
+        r"""([A-Za-z_:][\w:.-]*)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))""",
+        tag,
+    ):
+        value = next(group for group in match.groups()[1:] if group is not None)
+        attrs[match.group(1).lower()] = value
+    return attrs
+
+
+def is_utf8_charset(value: str) -> bool:
+    return value.strip().lower().replace("_", "-") in {"utf-8", "utf8"}
+
+
+def is_local_relative(url: str) -> bool:
+    text = url.strip()
+    if not text or text.startswith("#") or text.startswith("//") or text.startswith("/"):
+        return False
+    if ":" in text.split("/", 1)[0]:
+        return False
+    return True
+
+
+def adjust_url(url: str) -> str:
+    if not is_local_relative(url):
+        return url
+    leading = url[:len(url) - len(url.lstrip())]
+    trailing = url[len(url.rstrip()):]
+    return leading + "../" + url.strip() + trailing
+
+
+def rewrite_srcset(value: str) -> str:
+    out = []
+    i = 0
+    n = len(value)
+    while i < n:
+        start = i
+        while i < n and value[i] in " \t\r\n":
+            i += 1
+        if i >= n:
+            out.append(value[start:])
+            break
+        url_start = i
+        if value[i:].lower().startswith("data:"):
+            while i < n and value[i] not in " \t\r\n":
+                i += 1
+            out.append(value[start:i])
+        else:
+            while i < n and value[i] not in " \t\r\n,":
+                i += 1
+            out.append(value[start:url_start] + adjust_url(value[url_start:i]))
+        desc = i
+        while i < n and value[i] != ",":
+            i += 1
+        out.append(value[desc:i])
+        if i < n and value[i] == ",":
+            out.append(",")
+            i += 1
+    return "".join(out)
+
+
+def rewrite_css_urls(css: str) -> str:
+    out = []
+    i = 0
+    lower = css.lower()
+    while True:
+        found = lower.find("url(", i)
+        if found < 0:
+            out.append(css[i:])
+            break
+        out.append(css[i:found])
+        k = found + 4
+        while k < len(css) and css[k] in " \t\r\n":
+            k += 1
+        quote = css[k] if k < len(css) and css[k] in "\"'" else ""
+        if quote:
+            k += 1
+        url_start = k
+        if quote:
+            while k < len(css) and css[k] != quote:
+                k += 1
+            url = css[url_start:k]
+            if k < len(css):
+                k += 1
+        else:
+            while k < len(css) and css[k] not in ") \t\r\n":
+                k += 1
+            url = css[url_start:k]
+        while k < len(css) and css[k] in " \t\r\n":
+            k += 1
+        if k < len(css) and css[k] == ")":
+            k += 1
+        new_url = adjust_url(url.strip())
+        if quote:
+            out.append(f"url({quote}{new_url}{quote})")
+        else:
+            out.append(f"url({new_url})")
+        i = k
+    return "".join(out)
+
+
+def rewrite_html_urls(html: str) -> str:
+    def rewrite_tag(match: re.Match) -> str:
+        tag = match.group("tag").lower()
+        interesting = URL_TAGS[tag]
+
+        def rewrite_attr(attr: re.Match) -> str:
+            name = attr.group("name").lower()
+            if name not in interesting:
+                return attr.group(0)
+            raw = attr.group("value")
+            quote = raw[0] if raw[:1] in "\"'" else ""
+            value = raw[1:-1] if quote else raw
+            new = rewrite_srcset(value) if name == "srcset" else adjust_url(value)
+            if quote:
+                return f"{attr.group('name')}={quote}{new}{quote}"
+            return f"{attr.group('name')}={new}"
+
+        attrs = re.sub(
+            r"""(?P<name>[A-Za-z_:][\w:.-]*)\s*=\s*(?P<value>"[^"]*"|'[^']*'|[^\s"'>]+)""",
+            rewrite_attr,
+            match.group("attrs"),
+        )
+        return "<" + match.group("tag") + attrs + ">"
+
+    html = re.sub(
+        r"<(?P<tag>script|link|img|source|video|audio)\b(?P<attrs>[^>]*)>",
+        rewrite_tag,
+        html,
+        flags=re.IGNORECASE,
+    )
+
+    def rewrite_style(match: re.Match) -> str:
+        return match.group(1) + rewrite_css_urls(match.group(2)) + match.group(3)
+
+    return re.sub(
+        r"(<style\b[^>]*>)(.*?)(</style\s*>)",
+        rewrite_style,
+        html,
+        flags=re.IGNORECASE | re.DOTALL,
+    )
+
+
+def url_path(url: str) -> str:
+    return unescape(url).strip().split("#", 1)[0].split("?", 1)[0]
+
+
+def iter_local_urls(text: str, kind: str):
+    if kind == "css":
+        for url in css_local_urls(text):
+            yield url
+        return
+    for match in re.finditer(
+        r"<(?P<tag>script|link|img|source|video|audio)\b(?P<attrs>[^>]*)>",
+        text,
+        flags=re.IGNORECASE,
+    ):
+        tag = match.group("tag").lower()
+        for attr in re.finditer(
+            r"""(?P<name>[A-Za-z_:][\w:.-]*)\s*=\s*(?P<value>"[^"]*"|'[^']*'|[^\s"'>]+)""",
+            match.group("attrs"),
+        ):
+            name = attr.group("name").lower()
+            if name not in URL_TAGS[tag]:
+                continue
+            raw = attr.group("value")
+            value = raw[1:-1] if raw[:1] in "\"'" else raw
+            values = srcset_urls(value) if name == "srcset" else [value]
+            for url in values:
+                if is_local_relative(unescape(url)):
+                    yield unescape(url)
+    for match in re.finditer(r"<style\b[^>]*>(.*?)</style\s*>", text, flags=re.IGNORECASE | re.DOTALL):
+        for url in css_local_urls(match.group(1)):
+            yield url
+
+
+def srcset_urls(value: str) -> list[str]:
+    urls = []
+    i = 0
+    n = len(value)
+    while i < n:
+        while i < n and value[i] in " \t\r\n,":
+            i += 1
+        if i >= n:
+            break
+        start = i
+        if value[i:].lower().startswith("data:"):
+            while i < n and value[i] not in " \t\r\n":
+                i += 1
+        else:
+            while i < n and value[i] not in " \t\r\n,":
+                i += 1
+        urls.append(value[start:i])
+        while i < n and value[i] != ",":
+            i += 1
+    return urls
+
+
+def css_local_urls(css: str) -> list[str]:
+    urls = []
+    i = 0
+    lower = css.lower()
+    while True:
+        found = lower.find("url(", i)
+        if found < 0:
+            break
+        k = found + 4
+        while k < len(css) and css[k] in " \t\r\n":
+            k += 1
+        quote = css[k] if k < len(css) and css[k] in "\"'" else ""
+        if quote:
+            k += 1
+        start = k
+        if quote:
+            while k < len(css) and css[k] != quote:
+                k += 1
+        else:
+            while k < len(css) and css[k] not in ") \t\r\n":
+                k += 1
+        url = css[start:k].strip()
+        if is_local_relative(unescape(url)):
+            urls.append(unescape(url))
+        i = k + 1
+    return urls
+
+
 def write_exact(path: Path, text: str) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_bytes(text.encode("utf-8"))
@@ -407,7 +722,10 @@ def write_map(path, html_path, scripts, load_plans, model, warnings) -> None:
     write_exact(path, "\n".join(lines).rstrip() + "\n")
 
 
-def verify(scripts, files, file_strict, slice_home, prelude_names, model, new_html) -> tuple[bool, str]:
+def verify(
+    scripts, files, file_strict, slice_home, prelude_names, model,
+    new_html, html_path, doc, load_plans, css_text,
+) -> tuple[bool, str]:
     failures = []
     for script in scripts:
         joined = "".join(piece["text"] for piece in script["slices"])
@@ -436,20 +754,22 @@ def verify(scripts, files, file_strict, slice_home, prelude_names, model, new_ht
     placed = 0
     for script in scripts:
         for piece in script["slices"]:
+            home = slice_home.get(id(piece))
             if not piece["stmt"]:
+                if home:
+                    expected_parts[home].append(piece["text"])
                 continue
             statement_count += 1
-            home = slice_home.get(id(piece))
             if not home:
                 failures.append(f"a top-level statement from script {script['index'] + 1} was not written")
                 continue
             placed += 1
             expected_parts[home].append(piece["text"])
     for rel, parts in expected_parts.items():
-        if bodies.get(rel) != "".join(parts):
+        if bodies.get(rel) != join_statement_text(parts):
             failures.append(f"{rel} does not contain the original statements exactly once")
 
-    from digest import run_js_analyzer
+    from digest import parse_html, run_js_analyzer
 
     analyses = run_js_analyzer([{"code": item["code"]} for item in output_scripts], [])
     out_counts = defaultdict(int)
@@ -476,40 +796,114 @@ def verify(scripts, files, file_strict, slice_home, prelude_names, model, new_ht
             function_ok += count
 
     original_defined = {binding["name"] for binding in model["bindings"]}
+    outside = set(model.get("unresolved") or []) | set(model.get("implicitGlobals") or [])
     checked = 0
+    name_missing = 0
     for fn in model["functions"]:
         for name in fn["calls"]:
             checked += 1
             if name in original_defined and name not in defined:
+                name_missing += 1
                 failures.append(f"missing after split: {fn['name']} calls {name}")
         for name in list(fn["reads"]) + list(fn["writes"]):
             if name in original_defined:
                 checked += 1
                 if name not in defined:
+                    name_missing += 1
                     failures.append(f"missing after split: {fn['name']} uses {name}")
     for stmt in model["statements"]:
         for name in stmt.get("calls") or []:
             checked += 1
             if name in original_defined and name not in defined:
+                name_missing += 1
                 failures.append(f"missing after split: top-level line {stmt['line']} calls {name}")
+
+    handler_checked = 0
     for handler in model["handlers"]:
         for name in handler.get("calls") or []:
             checked += 1
-            if name in original_defined and name not in defined:
-                failures.append(f"missing after split: {handler['event']} handler calls {name}")
+            handler_checked += 1
+            if name in defined or name in outside:
+                continue
+            name_missing += 1
+            failures.append(
+                f"inline {handler['event']} handler calls {name}, which is not a global after the split"
+            )
 
+    used_ids = []
+    seen_ids = set()
+    for source in (model["functions"], model["statements"], model["handlers"]):
+        for item in source:
+            for dom_id in item.get("domIds") or []:
+                if not dom_id or dom_id in seen_ids:
+                    continue
+                seen_ids.add(dom_id)
+                used_ids.append(dom_id)
+    out_ids = {item["id"] for item in parse_html(new_html)["ids"]}
+    missing_dom = 0
+    for dom_id in used_ids:
+        if dom_id not in out_ids:
+            missing_dom += 1
+            failures.append(f"DOM id #{dom_id} is used but not in index.html")
+
+    expected_srcs = []
+    inline_index = 0
+    for script in doc["scripts"]:
+        if script["inline"]:
+            if inline_index < len(load_plans):
+                expected_srcs.extend(load_plans[inline_index])
+            inline_index += 1
+        elif script.get("src"):
+            expected_srcs.append(adjust_url(script["src"]))
+    actual_srcs = [item["src"] for item in parse_html(new_html)["scripts"] if item.get("src")]
+    order_ok = actual_srcs == expected_srcs
+    if not order_ok:
+        failures.append("script order does not match the original document order")
+        failures.append("expected: " + " | ".join(expected_srcs))
+        failures.append("actual: " + " | ".join(actual_srcs))
+
+    generated = set(files)
+    if css_text is not None:
+        generated.add("styles.css")
+    out_dir = html_path.parent / f"{html_path.stem}.digest"
+    original_dir = html_path.parent.resolve()
+    url_count = 0
+    url_sources = [(out_dir / "index.html", new_html, "html")]
+    if css_text is not None:
+        url_sources.append((out_dir / "styles.css", css_text, "css"))
+    for container, text, kind in url_sources:
+        for url in iter_local_urls(text, kind):
+            path_only = url_path(url)
+            if not path_only:
+                continue
+            if container.name == "index.html" and path_only in generated:
+                if not (out_dir / path_only).is_file():
+                    failures.append(f"generated URL does not exist yet: {url}")
+                continue
+            url_count += 1
+            if not path_only.startswith("../"):
+                failures.append(f"local URL was not adjusted for the digest folder: {url}")
+                continue
+            from_output = (container.parent / path_only).resolve()
+            from_original = (original_dir / path_only[3:]).resolve()
+            if from_output != from_original or not from_original.is_file():
+                failures.append(
+                    f"local URL {url} does not resolve to a file that existed next to the original"
+                )
+
+    lines = [
+        "verify: PASS" if not failures else "verify: FAIL",
+        f"  functions: {function_ok}/{function_total} placed once",
+        f"  top-level statements: {placed}/{statement_count} placed once",
+        f"  referenced names: {checked} checked, {name_missing} missing",
+        f"  dom ids: {len(used_ids)} checked, {missing_dom} missing",
+        f"  inline handlers: {handler_checked} function name(s) checked",
+        f"  script order: {'matches' if order_ok else 'does not match'}",
+        f"  local urls: {url_count} checked",
+        NOT_CHECKED,
+    ]
     if failures:
-        lines = [
-            "verify: FAIL",
-            f"  functions placed once: {function_ok}/{function_total}",
-            f"  top-level statements placed: {placed}/{statement_count}",
-        ]
         for failure in failures:
             lines.append(f"  - {failure}")
         return False, "\n".join(lines)
-    return True, "\n".join([
-        "verify: PASS",
-        f"  functions: {function_total}/{function_total} placed once",
-        f"  top-level statements: {placed}/{placed} placed once",
-        f"  referenced names: {checked} checked, 0 missing",
-    ])
+    return True, "\n".join(lines)

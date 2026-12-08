@@ -1,0 +1,23 @@
+<!DOCTYPE html>
+<html>
+<head><meta charset="utf-8"><title>kinds</title></head>
+<body>
+<div id="panel"></div>
+<button id="go" onclick="real()">Go</button>
+<script>
+var label = function () { return "ok"; };
+var arrow = (n) => n + 1;
+class Box {
+  value() { return 1; }
+}
+function real() {
+  var el = document.querySelector("#panel");
+  var byId = document.getElementById("panel");
+  return el && byId ? arrow(1) : label();
+}
+function other() { return real(); }
+function third() { return other(); }
+function fourth() { return 4; }
+real();
+</script>
+</body></html>

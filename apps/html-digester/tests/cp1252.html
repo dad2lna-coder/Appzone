@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="windows-1252">
+<meta http-equiv="Content-Type" content="text/html; charset=windows-1252">
+<title>Café – “quotes”</title>
+</head>
+<body>
+<p id="note">Café – “quotes”</p>
+<button onclick="showNote()">Show</button>
+<script>
+var label = "Café – “quotes”";
+function showNote() {
+  var el = document.getElementById("note");
+  if (el) el.textContent = label;
+  return label;
+}
+function padA() { return 1; }
+function padB() { return showNote(); }
+function padC() { return 3; }
+function padD() { return 4; }
+function padE() { return 5; }
+showNote();
+</script>
+</body></html>
