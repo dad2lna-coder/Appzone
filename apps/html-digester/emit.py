@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import json
+import os
 import re
+import subprocess
 from collections import defaultdict
 from html import unescape
 from pathlib import Path
@@ -17,8 +19,11 @@ URL_TAGS = {
     "link": {"href"},
     "img": {"src", "srcset"},
     "source": {"src", "srcset"},
-    "video": {"src"},
+    "video": {"src", "poster"},
     "audio": {"src"},
+    "iframe": {"src"},
+    "object": {"data"},
+    "input": {"src"},
 }
 
 
@@ -152,10 +157,18 @@ def apply_split(html_path: Path, html: str, doc: dict, model: dict, groups_path:
         replacements.append((script["start"], script["end"], tags))
     new_html = apply_replacements(html, replacements)
     new_html = ensure_utf8_meta(new_html)
+    base_href = find_base_href(html)
+    rewrite_urls = base_href is None
+    if base_href is not None:
+        warnings.append(
+            f'page has <base href="{base_href}">. Relative paths were not rewritten and may break.'
+        )
     if css_text is not None:
         new_html = insert_css_link(new_html, f'<link rel="stylesheet" href="{GEN_PREFIX}styles.css">')
-        css_text = rewrite_css_urls(css_text)
-    new_html = rewrite_html_urls(new_html)
+        if rewrite_urls:
+            css_text = rewrite_css_urls(css_text)
+    if rewrite_urls:
+        new_html = rewrite_html_urls(new_html)
     new_html = new_html.replace(GEN_PREFIX, "")
 
     for rel, text in files.items():
@@ -176,7 +189,7 @@ def apply_split(html_path: Path, html: str, doc: dict, model: dict, groups_path:
     write_map(out_dir / "MAP.md", html_path, scripts, load_plans, model, warnings)
     passed, summary = verify(
         scripts, files, file_strict, slice_home, prelude_names, model,
-        new_html, html_path, doc, load_plans, css_text,
+        new_html, html_path, doc, load_plans, css_text, base_href,
     )
     for warning in warnings:
         print(f"warning: {warning}")
@@ -206,25 +219,66 @@ def build_slices(code: str, statements: list[dict]) -> list[dict]:
     return slices
 
 
-def needs_semicolon(text: str) -> bool:
-    stripped = text.rstrip()
-    return bool(stripped) and stripped[-1] not in ";}"
-
-
-def semicolon_line(text: str) -> str:
-    newline = "\r\n" if "\r\n" in text else "\n"
-    return newline + ";" + newline
-
-
 def join_statement_text(parts: list[str]) -> str:
-    if not parts:
-        return ""
-    chunks = [parts[0]]
-    for part in parts[1:]:
-        if needs_semicolon(chunks[-1]):
-            chunks.append(semicolon_line(chunks[-1]))
-        chunks.append(part)
-    return "".join(chunks)
+    if len(parts) < 2:
+        return "".join(parts)
+    acorn = Path(__file__).resolve().parent / "vendor" / "acorn.js"
+    script = r"""
+const acorn = require(process.env.ACORN_PATH);
+const parts = JSON.parse(require("fs").readFileSync(0, "utf8"));
+const PARSE = {
+  ecmaVersion: "latest",
+  ranges: true,
+  allowReturnOutsideFunction: true,
+  allowAwaitOutsideFunction: true,
+  allowHashBang: true,
+};
+function spans(code) {
+  try {
+    return acorn.parse(code, PARSE).body.map((stmt) => [stmt.start, stmt.end]);
+  } catch (err) {
+    return null;
+  }
+}
+function needsSemicolon(left, right) {
+  if (!String(left).trim() || !String(right).trim()) return false;
+  const leftSpans = spans(left);
+  const rightSpans = spans(right);
+  const bothSpans = spans(left + right);
+  if (!leftSpans || !rightSpans) return false;
+  if (!bothSpans) return true;
+  const shift = left.length;
+  const expected = leftSpans.concat(rightSpans.map(([start, end]) => [start + shift, end + shift]));
+  if (expected.length !== bothSpans.length) return true;
+  for (let i = 0; i < expected.length; i++) {
+    if (expected[i][0] !== bothSpans[i][0] || expected[i][1] !== bothSpans[i][1]) return true;
+  }
+  return false;
+}
+let out = parts.length ? parts[0] : "";
+for (let i = 1; i < parts.length; i++) {
+  if (needsSemicolon(out, parts[i])) {
+    const newline = out.indexOf("\r\n") >= 0 ? "\r\n" : "\n";
+    out += newline + ";" + newline;
+  }
+  out += parts[i];
+}
+process.stdout.write(out);
+"""
+    env = os.environ.copy()
+    env["ACORN_PATH"] = str(acorn)
+    proc = subprocess.run(
+        ["node", "-e", script],
+        input=json.dumps(parts).encode("utf-8"),
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        env=env,
+        check=False,
+    )
+    if proc.returncode != 0:
+        err = proc.stderr.decode("utf-8", "replace").strip()
+        raise SystemExit(f"Could not check statement joins with acorn.\n{err}")
+    return proc.stdout.decode("utf-8")
 
 
 def module_for(piece: dict, assignments: dict, warnings: list[str]) -> str:
@@ -502,13 +556,54 @@ def rewrite_css_urls(css: str) -> str:
         else:
             out.append(f"url({new_url})")
         i = k
-    return "".join(out)
+    return rewrite_css_imports("".join(out))
+
+
+def rewrite_css_imports(css: str) -> str:
+    def repl(match: re.Match) -> str:
+        quote = match.group(1)
+        return "@import " + quote + adjust_url(match.group(2).strip()) + quote
+
+    return re.sub(r"""@import\s+(['"])(.*?)\1""", repl, css, flags=re.IGNORECASE)
+
+
+def attribute_value(attrs: str, name: str) -> str | None:
+    match = re.search(
+        rf"""(?i)\b{re.escape(name)}\b\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))""",
+        attrs,
+    )
+    if not match:
+        return None
+    return next(group for group in match.groups() if group is not None)
+
+
+def attrs_to_rewrite(tag: str, attrs: str) -> set[str]:
+    names = set(URL_TAGS.get(tag, ()))
+    if tag == "input":
+        kind = attribute_value(attrs, "type")
+        if not kind or kind.strip().lower() != "image":
+            names.discard("src")
+    if attribute_value(attrs, "style") is not None:
+        names.add("style")
+    return names
+
+
+def find_base_href(html: str) -> str | None:
+    match = re.search(r"<base\b[^>]*>", html, flags=re.IGNORECASE)
+    if not match:
+        return None
+    href = attribute_value(match.group(0), "href")
+    if href is None:
+        return None
+    return unescape(href).strip()
 
 
 def rewrite_html_urls(html: str) -> str:
     def rewrite_tag(match: re.Match) -> str:
         tag = match.group("tag").lower()
-        interesting = URL_TAGS[tag]
+        interesting = attrs_to_rewrite(tag, match.group("attrs"))
+        if not interesting:
+            return match.group(0)
 
         def rewrite_attr(attr: re.Match) -> str:
             name = attr.group("name").lower()
@@ -517,7 +612,12 @@ def rewrite_html_urls(html: str) -> str:
             raw = attr.group("value")
             quote = raw[0] if raw[:1] in "\"'" else ""
             value = raw[1:-1] if quote else raw
-            new = rewrite_srcset(value) if name == "srcset" else adjust_url(value)
+            if name == "srcset":
+                new = rewrite_srcset(value)
+            elif name == "style":
+                new = rewrite_css_urls(value)
+            else:
+                new = adjust_url(value)
             if quote:
                 return f"{attr.group('name')}={quote}{new}{quote}"
             return f"{attr.group('name')}={new}"
@@ -530,10 +630,9 @@ def rewrite_html_urls(html: str) -> str:
         return "<" + match.group("tag") + attrs + ">"
 
     html = re.sub(
-        r"<(?P<tag>script|link|img|source|video|audio)\b(?P<attrs>[^>]*)>",
+        r"<(?P<tag>[A-Za-z][\w:-]*)\b(?P<attrs>[^>]*)>",
         rewrite_tag,
         html,
-        flags=re.IGNORECASE,
     )
 
     def rewrite_style(match: re.Match) -> str:
@@ -557,20 +656,24 @@ def iter_local_urls(text: str, kind: str):
             yield url
         return
     for match in re.finditer(
-        r"<(?P<tag>script|link|img|source|video|audio)\b(?P<attrs>[^>]*)>",
+        r"<(?P<tag>[A-Za-z][\w:-]*)\b(?P<attrs>[^>]*)>",
         text,
-        flags=re.IGNORECASE,
     ):
         tag = match.group("tag").lower()
+        interesting = attrs_to_rewrite(tag, match.group("attrs"))
         for attr in re.finditer(
             r"""(?P<name>[A-Za-z_:][\w:.-]*)\s*=\s*(?P<value>"[^"]*"|'[^']*'|[^\s"'>]+)""",
             match.group("attrs"),
         ):
             name = attr.group("name").lower()
-            if name not in URL_TAGS[tag]:
+            if name not in interesting:
                 continue
             raw = attr.group("value")
             value = raw[1:-1] if raw[:1] in "\"'" else raw
+            if name == "style":
+                for url in css_local_urls(value):
+                    yield url
+                continue
             values = srcset_urls(value) if name == "srcset" else [value]
             for url in values:
                 if is_local_relative(unescape(url)):
@@ -627,6 +730,10 @@ def css_local_urls(css: str) -> list[str]:
         if is_local_relative(unescape(url)):
             urls.append(unescape(url))
         i = k + 1
+    for match in re.finditer(r"""@import\s+(['"])(.*?)\1""", css, flags=re.IGNORECASE):
+        url = unescape(match.group(2).strip())
+        if is_local_relative(url):
+            urls.append(url)
     return urls
 
 
@@ -724,7 +831,7 @@ def write_map(path, html_path, scripts, load_plans, model, warnings) -> None:
 
 def verify(
     scripts, files, file_strict, slice_home, prelude_names, model,
-    new_html, html_path, doc, load_plans, css_text,
+    new_html, html_path, doc, load_plans, css_text, base_href,
 ) -> tuple[bool, str]:
     failures = []
     for script in scripts:
@@ -854,7 +961,7 @@ def verify(
                 expected_srcs.extend(load_plans[inline_index])
             inline_index += 1
         elif script.get("src"):
-            expected_srcs.append(adjust_url(script["src"]))
+            expected_srcs.append(script["src"] if base_href is not None else adjust_url(script["src"]))
     actual_srcs = [item["src"] for item in parse_html(new_html)["scripts"] if item.get("src")]
     order_ok = actual_srcs == expected_srcs
     if not order_ok:
@@ -868,28 +975,33 @@ def verify(
     out_dir = html_path.parent / f"{html_path.stem}.digest"
     original_dir = html_path.parent.resolve()
     url_count = 0
-    url_sources = [(out_dir / "index.html", new_html, "html")]
-    if css_text is not None:
-        url_sources.append((out_dir / "styles.css", css_text, "css"))
-    for container, text, kind in url_sources:
-        for url in iter_local_urls(text, kind):
-            path_only = url_path(url)
-            if not path_only:
-                continue
-            if container.name == "index.html" and path_only in generated:
-                if not (out_dir / path_only).is_file():
-                    failures.append(f"generated URL does not exist yet: {url}")
-                continue
-            url_count += 1
-            if not path_only.startswith("../"):
-                failures.append(f"local URL was not adjusted for the digest folder: {url}")
-                continue
-            from_output = (container.parent / path_only).resolve()
-            from_original = (original_dir / path_only[3:]).resolve()
-            if from_output != from_original or not from_original.is_file():
-                failures.append(
-                    f"local URL {url} does not resolve to a file that existed next to the original"
-                )
+    if base_href is not None:
+        failures.append(
+            f'page has <base href="{base_href}">. Relative paths were not rewritten and may break.'
+        )
+    else:
+        url_sources = [(out_dir / "index.html", new_html, "html")]
+        if css_text is not None:
+            url_sources.append((out_dir / "styles.css", css_text, "css"))
+        for container, text, kind in url_sources:
+            for url in iter_local_urls(text, kind):
+                path_only = url_path(url)
+                if not path_only:
+                    continue
+                if container.name == "index.html" and path_only in generated:
+                    if not (out_dir / path_only).is_file():
+                        failures.append(f"generated URL does not exist yet: {url}")
+                    continue
+                url_count += 1
+                if not path_only.startswith("../"):
+                    failures.append(f"local URL was not adjusted for the digest folder: {url}")
+                    continue
+                from_output = (container.parent / path_only).resolve()
+                from_original = (original_dir / path_only[3:]).resolve()
+                if from_output != from_original or not from_original.is_file():
+                    failures.append(
+                        f"local URL {url} does not resolve to a file that existed next to the original"
+                    )
 
     lines = [
         "verify: PASS" if not failures else "verify: FAIL",

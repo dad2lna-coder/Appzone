@@ -8,6 +8,8 @@
 <script src="lib/extra.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/dayjs@1.11.13/dayjs.min.js"></script>
 <style>
+  @import "extra.css";
+  @import url("fonts/local.woff");
   body { background: url("img/logo.png"); }
   @font-face { font-family: Local; src: url(fonts/local.woff); }
   .abs { background: url("/img/abs.png"); }
@@ -19,13 +21,17 @@
 </head>
 <body>
 <a href="#top">Top</a>
-<div id="panel"></div>
+<div id="panel" style="background: url('img/logo.png')"></div>
 <button onclick="boot()">Go</button>
 <img src="img/logo.png" srcset="data:image/gif;base64,R0lGODlhAQABAAAAACwAAAAAAQABAAA= 1x, img/logo@2.png 2x" alt="">
 <img src="/img/logo.png" alt="">
 <img src="../outside.png" alt="">
-<video src="media/clip.mp4"></video>
+<video src="media/clip.mp4" poster="img/logo.png"></video>
 <audio src="media/tone.mp3"></audio>
+<iframe src="frames/inner.html"></iframe>
+<object data="media/clip.mp4"></object>
+<input type="image" src="img/logo.png" alt="">
+<input type="text" src="img/logo.png">
 <source srcset="img/logo.png 1x, img/logo@2.png 2x">
 <script>
 function boot() {

@@ -144,10 +144,18 @@ def cmd_analyze(html_path: Path) -> int:
         "sourceHash": hashlib.sha256(raw).hexdigest(),
         "assignments": model["groups"],
     }
-    (out_dir / "groups.json").write_text(json.dumps(groups, indent=2) + "\n", encoding="utf-8")
+    groups_text = json.dumps(groups, indent=2) + "\n"
+    groups_path = out_dir / "groups.json"
     print(f"Wrote {out_dir / 'report.md'}")
     print(f"Wrote {out_dir / 'analysis.json'}")
-    print(f"Wrote {out_dir / 'groups.json'}")
+    if groups_path.is_file():
+        proposed = out_dir / "groups.proposed.json"
+        proposed.write_text(groups_text, encoding="utf-8")
+        print(f"Kept {groups_path}")
+        print(f"Wrote {proposed}")
+    else:
+        groups_path.write_text(groups_text, encoding="utf-8")
+        print(f"Wrote {groups_path}")
     modules = sorted(set(model["groups"].values()))
     print(f"Proposed {len(modules)} module(s): {', '.join(modules) if modules else '(none)'}")
     print("Edit groups.json, then run apply.")
@@ -199,11 +207,21 @@ def in_digest_dir(path: Path) -> bool:
 def read_html(path: Path) -> tuple[bytes, str]:
     raw = path.read_bytes()
     if raw.startswith(b"\xef\xbb\xbf"):
-        return raw, raw.decode("utf-8-sig")
+        try:
+            return raw, raw.decode("utf-8-sig")
+        except UnicodeDecodeError:
+            pass
     try:
         return raw, raw.decode("utf-8")
     except UnicodeDecodeError:
+        pass
+    try:
         return raw, raw.decode("cp1252")
+    except UnicodeDecodeError:
+        try:
+            return raw, raw.decode("cp1252", errors="replace")
+        except UnicodeDecodeError:
+            return raw, raw.decode("latin-1")
 
 
 class DocumentParser(HTMLParser):

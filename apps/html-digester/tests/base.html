@@ -1,0 +1,23 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<base href="https://example.com/app/">
+</head>
+<body>
+<img src="img/logo.png" alt="">
+<div id="box" style="background: url('img/logo.png')"></div>
+<script>
+function show() {
+  var el = document.getElementById("box");
+  return el ? el.id : "";
+}
+function a() { return 1; }
+function b() { return show(); }
+function c() { return 3; }
+function d() { return 4; }
+function e() { return 5; }
+show();
+</script>
+</body>
+</html>
